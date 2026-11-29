@@ -107,6 +107,19 @@ class DirectiveContractTests(unittest.TestCase):
         module.register(Ctx())
         self.assertEqual(calls[0][:2], ("aero", "SKILL.md"))
 
+    def test_register_survives_a_failing_skill_registration(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("aero_init_fail", PLUGIN / "__init__.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        class Ctx:
+            def register_skill(self, name, path, description=None):
+                raise RuntimeError("host refused skill")
+
+        with self.assertLogs(module.__name__, level="ERROR"):
+            module.register(Ctx())  # must not raise
+
 
 if __name__ == "__main__":
     unittest.main()
