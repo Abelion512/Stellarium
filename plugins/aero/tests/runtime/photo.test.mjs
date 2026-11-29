@@ -54,6 +54,8 @@ test('model groups reject bad prefixes, mixed schema and invalid peers atomicall
 test('private and alternate-form IPv4 hosts are refused after URL normalization',()=>{
  for(const host of ['2130706433','0x7f.1','127.1','017700000001','0177.0.0.1','100.64.0.1','100.127.255.254','169.254.169.254','10.0.0.1','192.168.1.1','172.16.0.1'])assert.equal(safeCardUrl('https://'+host+'/a'),null,host)
  assert.ok(safeCardUrl('https://100.128.0.1/a'))
+ for(const host of ['localhost.','127.0.0.1.','10.0.0.1.','a.localhost','printer.lan','svc.internal','router.home.arpa','192.0.0.1','198.18.0.1','198.19.255.1'])assert.equal(safeCardUrl('https://'+host+'/a'),null,host)
+ assert.ok(safeCardUrl('https://example.org./a'));assert.ok(safeCardUrl('https://198.20.0.1/a'))
 })
 
 test('visualcards require contiguous group keys starting at a',()=>{
