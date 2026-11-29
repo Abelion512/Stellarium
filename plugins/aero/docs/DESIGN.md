@@ -68,9 +68,11 @@ coverage is still unverified.
 Choice submit sends a bounded plain-text answer to the owning session only.
 Missing owner, composer refusal, exceptions and oversized payloads fail closed.
 The bridge is not a typed action protocol, approval token or permission to
-execute external work. Existing host/user approval rules still apply. Duplicate
-explicit submit clicks can produce duplicate chat messages, as with existing
-forms; no server-side idempotency guarantee is claimed.
+execute external work. Existing host/user approval rules still apply. The card
+drops an identical prompt from the same owner within 2 s of an accepted send (a
+double-click heuristic, not an in-flight lock: the host submit is synchronous and
+exposes no pending state). Rejected submits are not remembered, so a retry always
+reaches the host. No server-side idempotency guarantee is claimed.
 
 ## Deliberate limits
 
