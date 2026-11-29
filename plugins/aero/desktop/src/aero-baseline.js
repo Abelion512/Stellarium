@@ -284,7 +284,7 @@ function renderMap(p) {
       ...tiles.map(t => jsx('img', { key: t.key, src: t.src, alt: '', loading: 'lazy', draggable: false, style: { width: '100%', height: 'auto', aspectRatio: '1 / 1', margin: 0, display: 'block', userSelect: 'none' } })),
       ...pins.map(pl => jsxs('div', { key: 'pin' + pl.i, style: { position: 'absolute', left: pl.left + '%', top: pl.top + '%', transform: 'translate(-50%, -100%)', textAlign: 'center', pointerEvents: 'none' }, children: [
         jsx('div', { key: 'dot', style: { width: 10, height: 10, margin: '0 auto', borderRadius: '50%', background: '#000', border: '2px solid #fff' } }),
-        jsxs('div', { key: 'lbl', style: { ...muted, marginTop: 2, padding: '1px 4px', background: 'rgba(255,255,255,0.85)', borderRadius: 4, display: 'inline-block', color: '#000' }, children: pl.name }),
+        jsxs('div', { key: 'lbl', style: { ...muted, marginTop: 2, padding: '1px 4px', background: 'rgba(255,255,255,0.85)', borderRadius: 4, display: 'inline-block', color: '#000' }, children: pl.note ? pl.name + ' - ' + pl.note : pl.name }),
       ] })),
     ] }),
     jsxs('div', { key: 'attr', style: { ...muted, marginTop: 4 }, children: ['Peta statis - bukan peta interaktif. © ', jsx('a', { key: 'osm', href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noreferrer', children: 'OpenStreetMap contributors' })] }),
@@ -294,7 +294,8 @@ function renderMap(p) {
 function Card({ attrs, streaming, sessionId, storage }) {
   const rawKind = typeof attrs.kind === 'string' ? attrs.kind.trim() : ''
   const version = typeof attrs.version === 'string' ? attrs.version.trim() : VERSION
-  const cardId = text(attrs.id, 60)
+  // An id longer than the cap is not truncated (two ids sharing a prefix would collide); it just disables persistence.
+  const cardId = typeof attrs.id === 'string' && attrs.id.trim().length > 60 ? '' : text(attrs.id, 60)
   const owner = typeof sessionId === 'string' && sessionId.trim() ? sessionId : null
   const storageKey = owner && cardId ? JSON.stringify([ID, VERSION, owner, cardId]) : null
   const rows = items(attrs.steps || attrs.items, 8)
