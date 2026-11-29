@@ -49,7 +49,7 @@ class DirectiveContractTests(unittest.TestCase):
 
     def test_live_smoke_emits_exactly_one_balanced_directive(self):
         import importlib.util
-        path = PLUGIN / 'e2e' / 'live_webapp_smoke.py'
+        path = PLUGIN / 'live' / 'live_webapp_smoke.py'
         spec = importlib.util.spec_from_file_location('aero_live_smoke', path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -91,6 +91,21 @@ class DirectiveContractTests(unittest.TestCase):
         self.assertLessEqual(limits["title_chars"], 120)
         self.assertLessEqual(limits["rows"], 12)
         self.assertLessEqual(limits["prompt_chars"], 500)
+
+    def test_register_tolerates_hosts_without_skill_support(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("aero_init", PLUGIN / "__init__.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.register(object())  # must not raise
+        calls = []
+
+        class Ctx:
+            def register_skill(self, name, path, description=None):
+                calls.append((name, Path(path).name, description))
+
+        module.register(Ctx())
+        self.assertEqual(calls[0][:2], ("aero", "SKILL.md"))
 
 
 if __name__ == "__main__":
