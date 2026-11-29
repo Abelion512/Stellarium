@@ -93,7 +93,8 @@ function normalizeChart(attrs, values) {
 
 function normalizeTable(attrs, values) {
   if (typeof attrs.rows !== 'string' || attrs.rows.length > 2048) return { error: 'Data tabel belum lengkap. Gunakan jawaban teks.' }
-  const rows = attrs.rows.split('|').map(v => v.trim()).filter(v => v !== '')
+  const rows = attrs.rows.split('|').map(v => v.trim())
+  if (rows.some(v => v === '')) return { error: 'Data tabel tidak valid: baris kosong. Gunakan jawaban teks.' }
   if (!rows.length || rows.length > 8) return { error: 'Data tabel tidak valid. Gunakan jawaban teks.' }
   const cells = rows.map(row => row.split(';').map(c => c.trim()))
   if (cells.some(r => r.length !== values.length || r.some(c => !c || c.length > 60))) return { error: 'Setiap baris tabel harus berpasangan dengan kolom.' }
@@ -102,7 +103,8 @@ function normalizeTable(attrs, values) {
 
 function normalizeMap(attrs) {
   if (typeof attrs.places !== 'string' || attrs.places.length > 2048) return { error: 'Data peta belum lengkap. Gunakan jawaban teks.' }
-  const parts = attrs.places.split('|').map(v => v.trim()).filter(v => v !== '')
+  const parts = attrs.places.split('|').map(v => v.trim())
+  if (parts.some(v => v === '')) return { error: 'Data peta tidak valid: tempat kosong. Gunakan jawaban teks.' }
   if (!parts.length || parts.length > 5) return { error: 'Data peta tidak valid. Gunakan jawaban teks.' }
   const places = parts.map(part => {
     const f = part.split(';').map(x => x.trim())
@@ -128,6 +130,10 @@ function items(value, max) {
     .slice(0, max)
 }
 
+// Identical submissions from the same card owner within this window are one click, not two answers.
+const recentSends = new Map()
+const DUPLICATE_WINDOW_MS = 2000
+
 function send(sessionId, prompt, setError) {
   if (typeof sessionId !== 'string' || !sessionId.trim()) {
     setError('Chat pemilik kartu tidak tersedia. Tidak ada pesan dikirim.')
@@ -137,6 +143,8 @@ function send(sessionId, prompt, setError) {
     setError('Pesan melebihi 240 karakter. Pendekkan isian; tidak ada pesan dikirim.')
     return
   }
+  const last = recentSends.get(sessionId)
+  if (last && last.prompt === prompt && Date.now() - last.at < DUPLICATE_WINDOW_MS) return
   try {
     const accepted = host?.composer?.submit?.(sessionId, prompt)
     if (accepted !== true) {
@@ -147,21 +155,27 @@ function send(sessionId, prompt, setError) {
     setError('Composer tidak menerima permintaan ini.')
     return
   }
+  recentSends.set(sessionId, { prompt, at: Date.now() })
   setError('')
   try { haptic('tap') } catch { /* Optional feedback cannot undo an accepted send. */ }
+}
+
+const SECRET_FIELD = /pass(word|code|phrase)|kata\s*sandi|\bsandi\b|\bpin\b|\botp\b|\bcvv\b|\bcvc\b|token|secret|api[\s_-]*key|kunci\s*(api|rahasia|pribadi)|private[\s_-]*key|seed|recovery/i
+
+// Duplicate step labels get an occurrence suffix so the 2nd 'Review' is not saved or restored as the 1st.
+function stepKeys(rows) {
+  const seen = new Map()
+  return rows.map(row => { const n = seen.get(row) || 0; seen.set(row, n + 1); return n ? `${row}\u0000${n}` : row })
 }
 
 function restoreDone(storage, storageKey, rows) {
   try {
     const saved = storageKey ? storage?.get?.(storageKey) : null
     if (!Array.isArray(saved)) return []
+    const keys = stepKeys(rows)
+    const savedSet = new Set(saved.slice(0, 16).filter(v => typeof v === 'string'))
     const result = []
-    const used = new Set()
-    for (const label of saved.slice(0, 8)) {
-      if (typeof label !== 'string') continue
-      const index = rows.findIndex((row, i) => row === label && !used.has(i))
-      if (index >= 0) { used.add(index); result.push(index) }
-    }
+    keys.forEach((key, index) => { if (savedSet.has(key)) result.push(index) })
     return result
   } catch { return [] }
 }
@@ -256,16 +270,27 @@ function renderTable(p) {
 
 function renderMap(p) {
   const { model, muted } = p
-  const n = model.places.length
-  const latC = model.places.reduce((sum, x) => sum + x.lat, 0) / n
-  const lonC = model.places.reduce((sum, x) => sum + x.lon, 0) / n
-  const latSpan = Math.max(...model.places.map(x => x.lat)) - Math.min(...model.places.map(x => x.lat))
-  const lonSpan = Math.max(...model.places.map(x => x.lon)) - Math.min(...model.places.map(x => x.lon))
-  const span = Math.max(latSpan, lonSpan)
-  const zoom = span > 5 ? 9 : span > 2 ? 10 : span > 1 ? 11 : span > 0.4 ? 12 : span > 0.15 ? 13 : 14
+  // Unwrap longitudes around the first place so a set that crosses the antimeridian stays contiguous.
+  const lon0 = model.places[0].lon
+  const places = model.places.map(x => ({ ...x, ulon: lon0 + ((((x.lon - lon0 + 540) % 360) + 360) % 360 - 180) }))
+  const lats = places.map(x => x.lat), lons = places.map(x => x.ulon)
+  const latC = (Math.max(...lats) + Math.min(...lats)) / 2
+  const lonC = (Math.max(...lons) + Math.min(...lons)) / 2
+  const mercY = (lat, scale) => { const r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * scale }
+  // Highest zoom whose 3x3 tile grid still contains every pin inside its clamp margins.
+  let zoom = 0
+  for (let z = 14; z >= 0; z--) {
+    const sc = 2 ** z
+    const cx0 = Math.floor((lonC + 180) / 360 * sc), cy0 = Math.floor(mercY(latC, sc))
+    const fits = places.every(x => {
+      const l = ((x.ulon + 180) / 360 * sc - (cx0 - 1)) / 3, t = (mercY(x.lat, sc) - (cy0 - 1)) / 3
+      return l >= 0.02 && l <= 0.98 && t >= 0.06 && t <= 0.94
+    })
+    if (fits) { zoom = z; break }
+  }
   const scale = 2 ** zoom
   const toX = lon => (lon + 180) / 360 * scale
-  const toY = lat => { const r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * scale }
+  const toY = lat => mercY(lat, scale)
   const cx = Math.floor(toX(lonC))
   const cy = Math.floor(toY(latC))
   const tiles = []
@@ -274,9 +299,9 @@ function renderMap(p) {
     const ty = Math.min(Math.max(cy + dy, 0), scale - 1)
     tiles.push({ key: `${zoom}/${tx}/${ty}`, src: `https://tile.openstreetmap.org/${zoom}/${tx}/${ty}.png` })
   }
-  const pins = model.places.map((pl, i) => ({
+  const pins = places.map((pl, i) => ({
     ...pl, i,
-    left: Math.min(Math.max((toX(pl.lon) - (cx - 1)) / 3 * 100, 2), 98),
+    left: Math.min(Math.max((toX(pl.ulon) - (cx - 1)) / 3 * 100, 2), 98),
     top: Math.min(Math.max((toY(pl.lat) - (cy - 1)) / 3 * 100, 6), 94),
   }))
   return [jsxs('div', { key: 'map', style: { marginTop: 8 }, children: [
@@ -312,7 +337,8 @@ function Card({ attrs, streaming, sessionId, storage }) {
   useEffect(() => {
     try {
       if (storageKey && !streaming && (!rawKind || rawKind === 'wizard') && version === VERSION) {
-        storage?.set?.(storageKey, done.map((i) => rows[i]).filter((row) => typeof row === 'string'))
+        const keys = stepKeys(rows)
+        storage?.set?.(storageKey, done.map((i) => keys[i]).filter((row) => typeof row === 'string'))
       }
     } catch { /* Persistence is best-effort; local state remains usable. */ }
   }, [storage, storageKey, done, streaming, rawKind, version, rows.join('\u0000')])
@@ -324,6 +350,9 @@ function Card({ attrs, streaming, sessionId, storage }) {
     return jsx('div', { role: 'status', children: 'Menyiapkan kartu...' })
   }
   if (model?.error) return jsx('div', { role: 'status', children: model.error })
+  if (rawKind === 'form' && items(attrs.fields, 6).some(f => SECRET_FIELD.test(f))) {
+    return jsx('div', { role: 'status', children: 'Isian kata sandi atau rahasia tidak didukung. Jangan kirim rahasia lewat chat.' })
+  }
   const kind = rawKind || 'wizard'
   const title = text(attrs.title, 80) || 'Aero'
 
