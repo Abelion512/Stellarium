@@ -61,7 +61,7 @@ field values at 160. The host parser caps the body at 2048. Full action messages
 over 240 characters are refused visibly, never silently truncated. Composer
 acceptance is not proof that a model completed the requested action. Local
 wizard toggles are not proof that the underlying work happened. The original `ui` kinds have no direct
-network access, secrets, arbitrary JS or general UI tree language. The separate photo directives load external HTTPS media as described below. New data-rich kinds
+network access, secrets, arbitrary JS or general UI tree language. The separate photo directives load external HTTPS media as described below. The map kind requests 9 OpenStreetMap tiles; see `network_note` in `docs/directive-contract.json`. New data-rich kinds
 normalize into a validated typed record before rendering; actions still use
 the existing short text composer bridge, not a typed host event API.
 
