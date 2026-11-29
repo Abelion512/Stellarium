@@ -56,7 +56,7 @@ def build_status_directive(title: str) -> str:
 
 
 async def smoke(title: str, timeout: float) -> dict:
-    import websockets
+    import websockets  # pylint: disable=import-error  # optional dep of this live-only smoke; not installed in CI
     with urllib.request.urlopen(VERSION_URL, timeout=5) as response:
         endpoint = json.load(response)["webSocketDebuggerUrl"]
 
