@@ -25,7 +25,7 @@ export function VisualCard({data,sessionId,hostState}){
  const openDetail=event=>{restoreFocus.current=true;if(event.currentTarget?.focus)opener.current=event.currentTarget;setDetail(true);detailDialog.current?.showModal()};
  // Clicks on plain card text open the detail; clicks on the image, links or controls do not.
  const bodyClick=event=>{if(event.target.closest('button,a,select,input,textarea,dialog'))return;openDetail(event)};
- const restore=()=>{setExpanded(false);setZoom(false);setDetail(false);if(restoreFocus.current&&opener.current?.isConnected)opener.current.focus({preventScroll:true})};
+ const restore=which=>{if(which==='viewer'){setExpanded(false);setZoom(false)}else setDetail(false);if(restoreFocus.current&&!viewer.current?.open&&!detailDialog.current?.open&&opener.current?.isConnected)opener.current.focus({preventScroll:true})};
  const dialogKeys=closeFn=>event=>{
   if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeFn()}
   if(event.key==='Tab'){
@@ -47,7 +47,7 @@ export function VisualCard({data,sessionId,hostState}){
   e('p',{className:'vc-summary'},data.summary),e('p',{className:'vc-caveat'},data.caveat),
   e('a',{className:'vc-source vc-button',href:data.source,target:'_blank',rel:'noopener noreferrer',referrerPolicy:'no-referrer'},sourceLabel),
   e('dialog',{className:'vc-viewer',role:'dialog',ref:viewer,'aria-label':'Gambar '+data.title,
-   onClose:restore,
+   onClose:()=>restore('viewer'),
    onCancel:event=>{event.preventDefault();event.stopPropagation();closeViewer()},
    onKeyDown:dialogKeys(closeViewer)},
    e('div',{className:'vc-toolbar'},e('span',null,'Image'),e('div',{className:'vc-controls'},
@@ -57,7 +57,7 @@ export function VisualCard({data,sessionId,hostState}){
    e('div',{className:'vc-attribution'},e('a',{href:data.source,target:'_blank',rel:'noopener noreferrer',referrerPolicy:'no-referrer'},sourceHost+' · '+data.alt))
   ),
   e('dialog',{className:'vc-detail',role:'dialog',ref:detailDialog,'aria-label':'Detail '+data.title,
-   onClose:restore,
+   onClose:()=>restore('detail'),
    onCancel:event=>{event.preventDefault();event.stopPropagation();closeDetail()},
    onKeyDown:dialogKeys(closeDetail)},
    e('div',{className:'vc-toolbar'},e('span',null,data.kind==='product'?'Produk':'Tempat'),e('div',{className:'vc-controls'},
