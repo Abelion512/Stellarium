@@ -1,7 +1,7 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import plugin from '../../desktop/plugin.js'
-import { segmentTranscriptDirectives } from '../../e2e/fixtures/transcript-directives.ts'
+import { segmentTranscriptDirectives } from '../../fixtures/transcript-directives.ts'
 window.aeroAccept = true
 window.aeroCalls = []
 let render
