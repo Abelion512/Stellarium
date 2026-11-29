@@ -5,7 +5,10 @@ import {referenceCss} from './reference-style.mjs';
 // dialog; the image button opens only the image viewer. No commerce or map action.
 export function VisualCard({data,sessionId,hostState}){
  const [failed,setFailed]=useState(false),[expanded,setExpanded]=useState(false),[zoom,setZoom]=useState(false),[detail,setDetail]=useState(false);
- const viewer=useRef(null),detailDialog=useRef(null),opener=useRef(null),restoreFocus=useRef(true),e=React.createElement;
+ const viewer=useRef(null),detailDialog=useRef(null),opener=useRef(null),restoreFocus=useRef(true),openSnapshot=useRef(null),e=React.createElement;
+ // Hosts without session atoms still render the card; only the cross-chat close guard is skipped.
+ const liveAtoms=()=>[hostState?.activeSessionId,hostState?.focusedSessionId,hostState?.focusedStoredSessionId,hostState?.connectionId].filter(a=>typeof a?.get==='function'&&typeof a?.listen==='function');
+ const takeSnapshot=()=>{openSnapshot.current=liveAtoms().map(a=>a.get())};
  const sourceHost=new URL(data.source).hostname;
  const sourceLabel=data.kind==='product'?'Lihat produk':'Buka sumber';
  const closeViewer=()=>viewer.current?.close();
@@ -15,17 +18,21 @@ export function VisualCard({data,sessionId,hostState}){
  useLayoutEffect(()=>{abandon();return ()=>{restoreFocus.current=false;const previous=opener.current;opener.current=null;if(viewer.current?.open)viewer.current.close();if(detailDialog.current?.open)detailDialog.current.close();if(document.activeElement===previous)previous?.blur()}},[sessionId]);
  useEffect(()=>{
   if(!expanded&&!detail)return;
-  // Hosts without session atoms still render the card; only the cross-chat close guard is skipped.
-  const atoms=[hostState?.activeSessionId,hostState?.focusedSessionId,hostState?.focusedStoredSessionId,hostState?.connectionId].filter(a=>typeof a?.get==='function'&&typeof a?.listen==='function');
-  const snapshot=atoms.map(atom=>atom.get());
+  const atoms=liveAtoms();
+  // Prefer the snapshot taken before the modal opened, so a change between showModal() and this effect is still caught.
+  const snapshot=openSnapshot.current&&openSnapshot.current.length===atoms.length?openSnapshot.current:atoms.map(atom=>atom.get());
   const unlisten=atoms.map((atom,i)=>atom.listen(value=>{if(value!==snapshot[i])abandon()}));
+  if(atoms.some((atom,i)=>atom.get()!==snapshot[i]))abandon();
   return ()=>unlisten.forEach(off=>off());
  },[expanded,detail,sessionId]);
- const openViewer=event=>{restoreFocus.current=true;opener.current=event.currentTarget;setExpanded(true);setZoom(false);viewer.current?.showModal()};
- const openDetail=event=>{restoreFocus.current=true;if(event.currentTarget?.focus)opener.current=event.currentTarget;setDetail(true);detailDialog.current?.showModal()};
+ const openViewer=event=>{restoreFocus.current=true;takeSnapshot();opener.current=event.currentTarget;setExpanded(true);setZoom(false);viewer.current?.showModal()};
+ const openDetail=event=>{restoreFocus.current=true;takeSnapshot();if(event.currentTarget?.focus)opener.current=event.currentTarget;setDetail(true);detailDialog.current?.showModal()};
  // Clicks on plain card text open the detail; clicks on the image, links or controls do not.
  const bodyClick=event=>{if(event.target.closest('button,a,select,input,textarea,dialog'))return;openDetail(event)};
- const restore=which=>{if(which==='viewer'){setExpanded(false);setZoom(false)}else setDetail(false);if(restoreFocus.current&&!viewer.current?.open&&!detailDialog.current?.open&&opener.current?.isConnected)opener.current.focus({preventScroll:true})};
+ const restore=which=>{
+  // A native close event can arrive after the dialog was reopened; that stale event must not clear the new state.
+  if((which==='viewer'?viewer.current:detailDialog.current)?.open)return;
+  if(which==='viewer'){setExpanded(false);setZoom(false)}else setDetail(false);if(restoreFocus.current&&!viewer.current?.open&&!detailDialog.current?.open&&opener.current?.isConnected)opener.current.focus({preventScroll:true})};
  const dialogKeys=closeFn=>event=>{
   if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeFn()}
   if(event.key==='Tab'){
