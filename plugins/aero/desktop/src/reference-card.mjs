@@ -15,7 +15,8 @@ export function VisualCard({data,sessionId,hostState}){
  useLayoutEffect(()=>{abandon();return ()=>{restoreFocus.current=false;const previous=opener.current;opener.current=null;if(viewer.current?.open)viewer.current.close();if(detailDialog.current?.open)detailDialog.current.close();if(document.activeElement===previous)previous?.blur()}},[sessionId]);
  useEffect(()=>{
   if(!expanded&&!detail)return;
-  const atoms=[hostState.activeSessionId,hostState.focusedSessionId,hostState.focusedStoredSessionId,hostState.connectionId];
+  // Hosts without session atoms still render the card; only the cross-chat close guard is skipped.
+  const atoms=[hostState?.activeSessionId,hostState?.focusedSessionId,hostState?.focusedStoredSessionId,hostState?.connectionId].filter(a=>typeof a?.get==='function'&&typeof a?.listen==='function');
   const snapshot=atoms.map(atom=>atom.get());
   const unlisten=atoms.map((atom,i)=>atom.listen(value=>{if(value!==snapshot[i])abandon()}));
   return ()=>unlisten.forEach(off=>off());
