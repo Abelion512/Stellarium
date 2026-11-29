@@ -78,6 +78,16 @@ test('progress persists by owner/card and follows labels after remount', async (
   const same=await mounted({steps:'Second|First'},{stored}); assert.ok(same.node.textContent.includes('1 / 2')); assert.equal(same.node.querySelectorAll('button')[3].textContent,'Batal'); await same.close()
   const other=await mounted({steps:'First|Second'},{stored,props:{sessionId:'other-chat'}}); assert.ok(other.node.textContent.includes('0 / 2')); await other.close()
 })
+test('two mounted instances of one owner/card merge progress instead of overwriting', async () => {
+  const stored=new Map()
+  const a=await mounted({steps:'First|Second'}, {stored})
+  const b=await mounted({steps:'First|Second'}, {stored})
+  await click(a.node,'Sudah')
+  await act(async()=>[...b.node.querySelectorAll('button')].filter(x=>x.textContent==='Sudah')[1].click())
+  const key=JSON.stringify(['aero','1','owner-chat','card'])
+  assert.deepEqual([...stored.get(key)].sort(), ['First','Second'])
+  await a.close(); await b.close()
+})
 test('changed card identity does not leak old progress or form state', async () => {
   const card=await mounted({steps:'First|Second'}); await click(card.node,'Sudah')
   await card.update({sessionId:'other-chat'}); assert.ok(card.node.textContent.includes('0 / 2'))
