@@ -23,6 +23,8 @@ CHECK_NAME = "merge-gate"
 # file it ran from, so a PR cannot hide a failing check by naming it "evaluate".
 GATE_JOB_NAME = "evaluate"
 GATE_WORKFLOW = ".github/workflows/merge-gate.yml"
+# The pull request files API returns at most this many entries.
+FILES_API_LIMIT = 3000
 # Workflow checks need a real success: a skipped security/quality check must
 # not pass. Kept strict so a failed reevaluation cannot leave a stale green.
 # External review apps may skip when they find no findings.
@@ -156,7 +158,17 @@ def load_pr(number: int) -> dict:
 def load_changed_files(number: int) -> set[str]:
     """Paths a PR changes, so a rewritten trusted workflow cannot self-approve."""
     files = api_pages(repo_path("/pulls/" + str(number) + "/files"), "files")
-    return {str(item["filename"]) for item in files if isinstance(item.get("filename"), str)}
+    if len(files) >= FILES_API_LIMIT:
+        # GitHub stops listing at this many files, so a workflow edit could hide
+        # past the cut. Fail closed instead of trusting a partial list.
+        raise GateError("PR changes " + str(FILES_API_LIMIT) + " or more files; the file list may be incomplete")
+    paths: set[str] = set()
+    for item in files:
+        for key in ("filename", "previous_filename"):
+            # A rename lists the new path only, so keep the old one too.
+            if isinstance(item.get(key), str):
+                paths.add(item[key])
+    return paths
 
 
 def load_checks(head_sha: str) -> list[dict]:
