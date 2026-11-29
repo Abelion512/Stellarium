@@ -130,7 +130,9 @@ function items(value, max) {
     .slice(0, max)
 }
 
-// Identical submissions from the same card owner within this window are one click, not two answers.
+// Double-click heuristic, not an in-flight lock: the host composer.submit is synchronous (true = accepted) and exposes no
+// pending state. An identical prompt from the same owner within this window of an ACCEPTED send is treated as one click.
+// Rejected or thrown submits are never recorded, so a retry after a rejection always reaches the host.
 const recentSends = new Map()
 const DUPLICATE_WINDOW_MS = 2000
 
@@ -618,4 +620,4 @@ export default {
       },
     })
   },
-}
+    }
