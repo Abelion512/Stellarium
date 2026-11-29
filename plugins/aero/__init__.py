@@ -15,6 +15,8 @@ _SKILL_DESCRIPTION = "skill_view('aero:aero'): kartu, kuis, tabel, peta, form"
 
 def register(ctx):
     """Register the bundled skill so models learn the ui directive syntax."""
+    if not hasattr(ctx, "register_skill"):
+        return
     ctx.register_skill(
         "aero",
         Path(__file__).parent / "skills" / "aero" / "SKILL.md",
