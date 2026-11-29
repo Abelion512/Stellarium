@@ -5,7 +5,7 @@ const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.getProto
 const text=(x,n)=>typeof x==='string'&&x.trim()&&x.length<=n?x.trim():null
 export function safeCardUrl(raw){
  if(typeof raw!=='string'||raw.length>600)return null
- try{const u=new URL(raw);const h=u.hostname.toLowerCase();if(u.protocol!=='https:'||u.username||u.password||!h.includes('.')||/^(localhost|127\.|0\.|10\.|192\.168\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)||h.endsWith('.local')||h.includes(':'))return null;return u.href}catch{return null}
+ try{const u=new URL(raw);const h=u.hostname.toLowerCase();if(u.protocol!=='https:'||u.username||u.password||!h.includes('.')||/^(localhost|127\.|0\.|10\.|192\.168\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|172\.(1[6-9]|2\d|3[01])\.|192\.0\.0\.|198\.1[89]\.)/.test(h)||/\.(local|localhost|internal|lan|home\.arpa)\.?$/.test(h)||h.includes(':'))return null;return u.href}catch{return null}
 }
 export function parseVisualCard(attrs){
  if(!plain(attrs)||Object.keys(attrs).some(k=>!['kind','title','summary','fact1','fact2','fact3','fact4','caveat','source','image','alt','price','pricenote'].includes(k))||Object.values(attrs).some(v=>typeof v!=='string'))throw Error('schema')
