@@ -399,3 +399,93 @@ test('overlong wizard ids do not truncate into a shared progress key', async () 
 test('map pin labels include the optional place note', async () => {
   const card=await mounted({kind:'map',title:'Peta',places:'Monas;-6.17;106.82;Landmark'}); assert.ok(card.node.textContent.includes('Monas - Landmark')); await card.close()
 })
+
+test('double click on a submit sends one message, not two', async () => {
+  sdk.calls.length = 0
+  const card = await mounted({ kind: 'choice', title: 'Ganda', options: 'Satu|Dua' })
+  await act(async () => card.node.querySelectorAll('input')[0].click())
+  await click(card.node, 'Kirim jawaban'); await click(card.node, 'Kirim jawaban')
+  assert.deepEqual(sdk.calls, [['owner-chat', 'Jawaban: Ganda - Satu']])
+  await card.close()
+})
+
+test('credential-like form fields are refused instead of rendered as inputs', async () => {
+  for (const fields of ['Nama|Password', 'API key|Nama', 'Kata sandi', 'PIN|Nama', 'Token akses']) {
+    const card = await mounted({ kind: 'form', title: 'Akun', fields })
+    assert.equal(card.node.querySelectorAll('input').length, 0, fields)
+    assert.ok(card.node.textContent.includes('rahasia'), fields)
+    await card.close()
+  }
+  const ok = await mounted({ kind: 'form', title: 'Profil', fields: 'Nama|Catatan' })
+  assert.equal(ok.node.querySelectorAll('input').length, 2)
+  await ok.close()
+})
+
+test('empty pipe entries in table rows and map places are rejected, not dropped', async () => {
+  for (const attrs of [
+    { kind: 'table', title: 'T', columns: 'A|B', rows: '1;2||3;4' },
+    { kind: 'table', title: 'T', columns: 'A|B', rows: '1;2|' },
+    { kind: 'map', title: 'M', places: 'A;-6.1;106.8||B;-6.2;106.9' },
+    { kind: 'map', title: 'M', places: 'A;-6.1;106.8|' },
+  ]) {
+    const card = await mounted(attrs)
+    assert.ok(card.node.querySelector('[role=status]'), JSON.stringify(attrs))
+    assert.equal(card.node.querySelector('table,img'), null)
+    await card.close()
+  }
+})
+
+test('duplicate wizard step labels restore the step the user completed', async () => {
+  const stored = new Map()
+  const card = await mounted({ steps: 'Same|Same|Other' }, { stored })
+  const second = [...card.node.querySelectorAll('button')].filter(b => b.textContent === 'Sudah')[1]
+  await act(async () => second.dispatchEvent(new window.MouseEvent('click', { bubbles: true })))
+  assert.ok(card.node.textContent.includes('1 / 3')); await card.close()
+  const again = await mounted({ steps: 'Same|Same|Other' }, { stored })
+  assert.ok(again.node.textContent.includes('1 / 3'))
+  const labels = [...again.node.querySelectorAll('button')].map(b => b.textContent).filter(t => t === 'Sudah' || t === 'Batal')
+  assert.deepEqual(labels, ['Sudah', 'Batal', 'Sudah'])
+  await again.close()
+})
+
+test('map frames every pin inside the tile grid and across the antimeridian', async () => {
+  const pinsOf = node => [...node.querySelectorAll('div[style*="translate(-50%"]')].map(d => [parseFloat(d.style.left), parseFloat(d.style.top)])
+  const wide = await mounted({ kind: 'map', title: 'M', places: 'Jakarta;-6.2;106.8|Surabaya;-7.25;112.7' })
+  const pins = pinsOf(wide.node)
+  assert.equal(pins.length, 2)
+  assert.ok(pins.every(([l, t]) => l > 2 && l < 98 && t > 6 && t < 94), JSON.stringify(pins))
+  await wide.close()
+  const dl = await mounted({ kind: 'map', title: 'M', places: 'Timur;-17;179.5|Barat;-17;-179.5' })
+  const tiles = [...dl.node.querySelectorAll('img')].map(i => i.src.match(/\/(\d+)\/(\d+)\/(\d+)\.png$/).slice(1).map(Number))
+  const z = tiles[0][0], xs = new Set(tiles.map(x => x[1]))
+  assert.ok(xs.has(0) && xs.has(2 ** z - 1), `z=${z} xs=${[...xs]}`)
+  const dpins = pinsOf(dl.node)
+  assert.ok(dpins.every(([l, t]) => l > 2 && l < 98 && t > 6 && t < 94), JSON.stringify(dpins))
+  await dl.close()
+})
+
+test('stale close event does not clear a reopened viewer; a session change during open closes it', async () => {
+  const { product, attrsOf } = await import('./photo-fixtures.mjs')
+  if (!window.HTMLDialogElement.prototype.showModal) {
+    window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
+    window.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
+  }
+  const atom = sdk.host.state.activeSessionId
+  const card = await mounted(attrsOf(product), { directive: 'visualcard' })
+  const viewer = card.node.querySelector('dialog.vc-viewer'), image = card.node.querySelector('button.vc-image')
+  const open = () => act(async () => image.dispatchEvent(new window.MouseEvent('click', { bubbles: true })))
+  await open()
+  viewer.removeAttribute('open'); await open()
+  assert.ok(viewer.hasAttribute('open'))
+  await act(async () => viewer.dispatchEvent(new window.Event('close')))
+  assert.ok(viewer.hasAttribute('open'))
+  assert.ok(viewer.querySelector('img.vc-large').getAttribute('src'))
+  await act(async () => viewer.removeAttribute('open')); await act(async () => viewer.dispatchEvent(new window.Event('close')))
+  // The session changes after the click handler captured its snapshot but before the effect subscribes.
+  const realShow = viewer.showModal
+  viewer.showModal = function () { atom.set('other-chat'); realShow.call(this) }
+  await open()
+  atom.set('owner-chat')
+  assert.ok(!viewer.hasAttribute('open'))
+  await card.close()
+})
