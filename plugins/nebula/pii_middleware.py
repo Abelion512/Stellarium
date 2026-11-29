@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, Optional
+from typing import Any
 
 from ._credentials import classify_field, mask_credentials, mask_value_for_key
 from ._patterns import PAREN_CRED_RE, PAREN_LABEL_RE
@@ -114,7 +114,7 @@ def mask_content(text: str, mask_char: str = "[REDACTED]") -> str:
         if pattern is PAREN_CRED_RE and not PAREN_LABEL_RE.search(result):
             continue
         new_result, count = pattern.subn(
-            lambda m: _mask_match(m, label, mask_char), result
+            lambda m, label=label: _mask_match(m, label, mask_char), result
         )
         if count > 0:
             changes += count
@@ -209,6 +209,14 @@ def _mask_obj(value: Any, key: str = "", depth: int = 0):
         pair = value.get("name") if isinstance(value.get("name"), str) else None
         for k, v in value.items():
             if not isinstance(k, str):
+                # JSON serialises integer keys as strings, so values under them
+                # reach the provider. Scan the value instead of skipping the entry.
+                new, count = _mask_obj(v, "", depth + 1)
+                if count:
+                    if out is None:
+                        out = dict(value)
+                    out[k] = new
+                    total += count
                 continue
             # {"name": "HF_TOKEN", "value": "..."} style entries: classify by the name.
             if pair is not None and k == "value" and isinstance(v, str) and classify_field(pair):
@@ -270,7 +278,7 @@ def pii_middleware(
         return {"request": HELD_REQUEST}
     if total_masked == 0:
         return None
-    logger.info("[PII] Masked %d items in request (level=%s)", total_masked, CONFIDENTIAL)
+    logger.info("[PII] Masked %d items in request", total_masked)
     return {"request": new_request}
 
 

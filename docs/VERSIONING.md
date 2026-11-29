@@ -17,7 +17,7 @@ that points at a workflow not yet on `main` reads as broken until that PR merges
 
 1. Bump `hermes.json` `version` in a normal PR and merge it.
 2. Create an annotated tag from the merged `main` commit:
-   `git tag -a v1.0.1 -m "AHP v1.0.1" && git push origin v1.0.1`.
+   `git tag -a v1.0.1 -m "Stellarium v1.0.1" && git push origin v1.0.1`.
 3. `.github/workflows/release.yml` runs on the tag, rejects a tag that does not
    match `hermes.json`, and then creates a GitHub Release with generated notes.
 
@@ -31,8 +31,9 @@ action.
 Plugin versions move independently from the repository tag. Update the plugin
 manifest when that plugin's behavior changes, and describe the change in its
 `docs/USAGE.md` status table. A plugin version alone does not prove compatibility
-with a Hermes host; the pinned host commit in `AGENTS.md` is the compatibility
-evidence used by CI.
+with a Hermes host; the pinned host commit in `plugins/nebula/e2e/host.json` is the
+source of truth for the compatibility evidence used by CI. Per-plugin pins live in
+that plugin's own `e2e/host.json`.
 
 ## Documentation site
 

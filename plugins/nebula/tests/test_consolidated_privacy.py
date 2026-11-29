@@ -20,6 +20,13 @@ def test_one_privacy_owner_with_aero_as_separate_ui_plugin():
     assert len([p for p in catalog if p['id']=='nebula'])==1
     assert 'output-redact-abelion' not in {p['id'] for p in catalog}
     assert 'nebula' in {p['id'] for p in catalog}
+    assert manifests
+    catalog=json.loads((REPO_ROOT/'hermes.json').read_text())['plugins']
+    ids={p['id'] for p in catalog}
+    assert 'nebula' in ids
+    assert 'output-redact-abelion' not in ids
+    assert 'abelion-intelligence-ui' not in ids
+    assert ids=={p.parent.name for p in manifests}
     assert not (PLUGINS_ROOT/'output_redact_abelion').exists()
     assert not (REPO_ROOT/'model-providers'/'9router').exists()
 
