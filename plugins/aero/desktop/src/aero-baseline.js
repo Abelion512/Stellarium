@@ -107,7 +107,7 @@ function normalizeMap(attrs) {
   const places = parts.map(part => {
     const f = part.split(';').map(x => x.trim())
     // Number('') is 0, so a missing coordinate must be rejected before conversion.
-    return { name: f[0] || '', lat: f[1] ? Number(f[1]) : NaN, lon: f[2] ? Number(f[2]) : NaN, note: f[3] || '' }
+    return { name: f[0] || '', lat: f[1] ? Number(f[1]) : Number.NaN, lon: f[2] ? Number(f[2]) : Number.NaN, note: f[3] || '' }
   })
   const bad = places.some(pl => !pl.name || pl.name.length > 40 || pl.note.length > 60 ||
     !Number.isFinite(pl.lat) || !Number.isFinite(pl.lon) || Math.abs(pl.lat) > 85 || Math.abs(pl.lon) > 180)
