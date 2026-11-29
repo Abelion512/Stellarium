@@ -4,7 +4,7 @@ Requires a reachable WebApp at http://127.0.0.1:9120 and a Chromium-family
 browser with CDP on 127.0.0.1:9222, already logged into the WebApp.
 
 Usage:
-    python3 plugins/aero/e2e/live_webapp_smoke.py --title "E2E smoke"
+    python3 plugins/aero/live/live_webapp_smoke.py --title "E2E smoke"
 
 Exit 0 only when the card was observed as rendered native text, not raw
 directive syntax. No credentials are read or printed.
@@ -56,7 +56,7 @@ def build_status_directive(title: str) -> str:
 
 
 async def smoke(title: str, timeout: float) -> dict:
-    import websockets  # pylint: disable=import-error  # optional dep of this live-only smoke; not installed in CI
+    import websockets
     with urllib.request.urlopen(VERSION_URL, timeout=5) as response:
         endpoint = json.load(response)["webSocketDebuggerUrl"]
 
