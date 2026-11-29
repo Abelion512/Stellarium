@@ -353,3 +353,16 @@ test('visual card separates image viewer, product detail and labeled source butt
   assert.equal(place.node.querySelector('a.vc-source.vc-button').textContent, 'Buka sumber')
   await place.close()
 })
+
+test('two interview cards in one transcript use distinct radio groups', async () => {
+  const a = await mounted(interviewAttrs)
+  const b = await mounted(interviewAttrs)
+  const names = card => new Set([...card.node.querySelectorAll('input[type=radio]')].map(i => i.name))
+  for (const n of names(a)) assert.ok(!names(b).has(n), 'radio name shared across cards: ' + n)
+  await a.close(); await b.close()
+})
+
+test('map places with a missing coordinate are rejected, not read as 0', () => {
+  for (const places of ['Monas;;106.8', 'Monas;-6.17;', 'Monas;;']) assert.ok(normalize({ kind: 'map', places }).error, places)
+  assert.equal(normalize({ kind: 'map', places: 'Monas;-6.17;106.8' }).error, undefined)
+})
