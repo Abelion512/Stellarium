@@ -32,6 +32,8 @@ try {
  await page.getByRole('button',{name:'Bantu',exact:true}).first().click()
  assert.equal((await page.evaluate(()=>window.aeroCalls)).at(-1).owner,'owner-B')
  await page.evaluate(()=>window.aeroAccept=false)
+ // Past the 2 s double-submit window, so this identical prompt is a deliberate retry that the host rejects.
+ await page.waitForTimeout(2100)
  await page.getByRole('button',{name:'Bantu',exact:true}).first().click()
  await page.getByRole('alert').waitFor()
  await page.evaluate(()=>{window.aeroAccept=true;window.renderCards('owner-A')})
