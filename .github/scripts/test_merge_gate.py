@@ -126,6 +126,19 @@ class MergeGateTest(unittest.TestCase):
                                changed_files={merge_gate.GATE_WORKFLOW})
         self.assertFalse(ok)
 
+    def test_changed_files_keep_rename_sources_and_fail_closed_when_capped(self):
+        listing = [{"filename": "new/merge-gate.yml", "previous_filename": merge_gate.GATE_WORKFLOW},
+                   {"filename": "a.py"}]
+        with patch.object(merge_gate, "api_pages", return_value=listing), \
+                patch.object(merge_gate, "repo_path", side_effect=lambda suffix: suffix):
+            paths = merge_gate.load_changed_files(1)
+        self.assertEqual(paths, {"new/merge-gate.yml", merge_gate.GATE_WORKFLOW, "a.py"})
+        capped = [{"filename": "f" + str(index)} for index in range(merge_gate.FILES_API_LIMIT)]
+        with patch.object(merge_gate, "api_pages", return_value=capped), \
+                patch.object(merge_gate, "repo_path", side_effect=lambda suffix: suffix):
+            with self.assertRaises(merge_gate.GateError):
+                merge_gate.load_changed_files(1)
+
     def test_missing_check_blocks(self):
         checks, threads, reviews = green_inputs()
         ok, reasons = evaluate(pr(), checks[1:], threads, reviews, workflows=workflows_for(green_inputs()[0]))
