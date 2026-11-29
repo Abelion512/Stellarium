@@ -18,11 +18,17 @@ def scanner():
     return textwrap.dedent(block)
 
 
+def raspberry_png(tree):
+    node = next(node for node in tree.body if isinstance(node, ast.Assign)
+                and any(isinstance(target, ast.Name) and target.id == 'raspberry_png' for target in node.targets))
+    return eval(compile(ast.Expression(node.value), 'raspberry_png', 'eval'), {})
+
+
 def public_values():
     tree = ast.parse(scanner())
     node = next(node for node in tree.body if isinstance(node, ast.Assign)
                 and any(isinstance(target, ast.Name) and target.id == 'public_values' for target in node.targets))
-    return ast.literal_eval(node.value)
+    return eval(compile(ast.Expression(node.value), 'public_values', 'eval'), {'raspberry_png': raspberry_png(tree)})
 
 
 class CredentialPublicValues(unittest.TestCase):
@@ -63,11 +69,21 @@ class CredentialPublicValues(unittest.TestCase):
                 self.assertEqual(self.scan(path, 'value="' + changed + '"'), 7)
                 self.assertEqual(self.scan(path, 'value="' + value + '?token=extra"'), 7)
 
-    def test_scanner_declarations_are_checked_except_exact_public_tokens(self):
+    def test_scanner_file_has_no_self_exemption(self):
+        # A credential-shaped literal added to ci.yml itself, including inside the public_values block, is rejected.
         for values in public_values().values():
             for value in values:
-                self.assertEqual(self.scan('.github/workflows/ci.yml', '    "' + value + '",'), 0)
-                self.assertEqual(self.scan('.github/workflows/ci.yml', '    "' + value + '", token="' + 'ghp_' + 'W' * 30 + '"'), 7)
+                self.assertEqual(self.scan('.github/workflows/ci.yml', '    "' + value + '",'), 7)
+        self.assertNotIn('public_values[".github/workflows/ci.yml"]', scanner())
+        self.assertEqual(self.scan('.github/workflows/ci.yml', '                  "' + 'ghp_' + 'W' * 30 + '",'), 7)
+
+    def test_pin_and_canary_do_not_hide_a_secret_on_the_same_line(self):
+        pin = '9a85916c' + '87d56c2ca00b02' + 'fad8918f93ef1816e9'
+        canary = 'ghp' + '_Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2'
+        self.assertEqual(self.scan('docs/x.md', 'value="' + pin + '"'), 0)
+        self.assertEqual(self.scan('docs/x.md', 'value="' + canary + '"'), 0)
+        self.assertEqual(self.scan('docs/x.md', pin + ' token="' + 'ghp_' + 'Y' * 30 + '"'), 7)
+        self.assertEqual(self.scan('docs/x.md', canary + ' token="' + 'sk-proj-' + 'Y' * 30 + '"'), 7)
 
     def test_new_file_header_cannot_reuse_previous_path_exemption(self):
         path, values = next(iter(public_values().items()))
