@@ -93,6 +93,6 @@ not published here because they contain unrelated workspace/UI context.
 - An unrelated Gemini side pane already had a React render error before this
   smoke. Aero testing does not fix or validate that plugin.
 
-The optional `e2e/live_webapp_smoke.py` requests an explicit directive and is not
+The optional `live/live_webapp_smoke.py` requests an explicit directive and is not
 run in CI. The ordinary-request smoke described above was a separate manual
 live-host check, not a claim that this optional script was run.
