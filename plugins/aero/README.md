@@ -81,7 +81,7 @@ The Chromium smoke uses the unmodified pinned host parser, real React DOM and
 Aero, with a fake SDK bridge. It exercises all ten kinds, form edits, owner
 routing, refusal, reload persistence, owner isolation, trace expansion and 390px
 overflow, and emits screenshots/report. See `docs/VERIFICATION.md` for scope and
-`e2e/README.md` for the optional live-host smoke, which creates a real session.
+`live/README.md` for the optional live-host smoke, which creates a real session.
 A deterministic parser/renderer pass is not a live provider's autonomous skill
 selection test. The earlier five-kind baseline has a bounded live wizard smoke. New choice/flow/chart
 kinds are deterministic-only until a separately authorized live smoke is run.
