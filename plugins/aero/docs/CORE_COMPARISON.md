@@ -4,7 +4,7 @@ The supported core pin already exports `TRANSCRIPT_DIRECTIVE_AREA`, renderer
 props including `sessionId`, and the owner-addressed composer. Aero registers the
 unclaimed `ui` name and uses those seams, so no core patch is necessary.
 
-The pinned parser source is copied unchanged in `e2e/fixtures/`, with provenance.
+The pinned parser source is copied unchanged in `fixtures/`, with provenance.
 It recognizes inline and stacked directives. Older notes about a one-card parser
 limit were stale and have been removed. A single card remains the default
 composition guideline, not a host limitation.
