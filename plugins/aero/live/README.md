@@ -1,4 +1,4 @@
-# Live E2E — aero
+# Live smoke — aero
 
 `live_webapp_smoke.py` drives the real WebApp at `http://127.0.0.1:9120`
 through the browser's CDP endpoint on `127.0.0.1:9222`. It sends one
@@ -6,7 +6,7 @@ through the browser's CDP endpoint on `127.0.0.1:9222`. It sends one
 not raw directive syntax.
 
 ```sh
-python3 plugins/aero/e2e/live_webapp_smoke.py --title "E2E live" --timeout 90
+python3 plugins/aero/live/live_webapp_smoke.py --title "E2E live" --timeout 90
 ```
 
 Exit 0 = rendered card observed. Exit 1 = timeout or no card; the JSON result
