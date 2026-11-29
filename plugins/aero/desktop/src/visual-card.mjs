@@ -5,7 +5,7 @@ const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.getProto
 const text=(x,n)=>typeof x==='string'&&x.trim()&&x.length<=n?x.trim():null
 export function safeCardUrl(raw){
  if(typeof raw!=='string'||raw.length>600)return null
- try{const u=new URL(raw);const h=u.hostname.toLowerCase();if(u.protocol!=='https:'||u.username||u.password||!h.includes('.')||/^(localhost|127\.|0\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)||h.endsWith('.local')||h.includes(':'))return null;return u.href}catch{return null}
+ try{const u=new URL(raw);const h=u.hostname.toLowerCase();if(u.protocol!=='https:'||u.username||u.password||!h.includes('.')||/^(localhost|127\.|0\.|10\.|192\.168\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)||h.endsWith('.local')||h.includes(':'))return null;return u.href}catch{return null}
 }
 export function parseVisualCard(attrs){
  if(!plain(attrs)||Object.keys(attrs).some(k=>!['kind','title','summary','fact1','fact2','fact3','fact4','caveat','source','image','alt','price','pricenote'].includes(k))||Object.values(attrs).some(v=>typeof v!=='string'))throw Error('schema')
@@ -28,7 +28,7 @@ export function visualCardsRenderer({attrs,streaming,sessionId,hostState}){
   if(!plain(attrs)||Object.entries(attrs).reduce((n,[k,v])=>n+k.length+String(v).length+4,-1)>2000)throw Error('group cap')
   const groups={}
   for(const [key,value] of Object.entries(attrs)){const m=/^([abcde])_(.+)$/.exec(key);if(!m)throw Error('group schema');(groups[m[1]]??={})[m[2]]=value}
-  const keys=Object.keys(groups).sort((a,b)=>a.localeCompare(b));if(keys.length<1||keys.length>5||keys[0]!=='a')throw Error('group count')
+  const keys=Object.keys(groups).sort((a,b)=>a.localeCompare(b));if(keys.length<1||keys.length>5||keys.some((k,i)=>k!=='abcde'[i]))throw Error('group count')
   return React.createElement('section',{className:'hermes-visual-grid',role:'region',tabIndex:0,'aria-label':'Pilihan kartu visual, geser ke samping'},...keys.map(key=>React.createElement(VisualCard,{key:JSON.stringify(groups[key]),sessionId,hostState,data:parseVisualCard(groups[key])})))
  }catch{return React.createElement('p',{role:'alert'},'Kumpulan kartu tidak valid. Tidak ada tautan atau gambar dibuka.')}
 }
