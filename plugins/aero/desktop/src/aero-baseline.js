@@ -15,7 +15,7 @@
  * and rendered as React text children. No direct network; user clicks submit only through the owning chat composer.
  */
 import { jsx as renderJsx, jsxs as renderJsxs } from 'react/jsx-runtime'
-import { useEffect, useState, useId } from 'react'
+import { useEffect, useRef, useState, useId } from 'react'
 import { TRANSCRIPT_DIRECTIVE_AREA, host, haptic } from '@hermes/plugin-sdk'
 import { normalizeInterview, normalizeQuiz, InterviewView, QuizView } from './forms.mjs'
 
@@ -325,6 +325,8 @@ function Card({ attrs, streaming, sessionId, storage }) {
   const storageKey = owner && cardId ? JSON.stringify([ID, VERSION, owner, cardId]) : null
   const rows = items(attrs.steps || attrs.items, 8)
   const [done, setDone] = useState(() => restoreDone(storage, storageKey, rows))
+  const persisted = useRef(null)
+  if (persisted.current === null) persisted.current = new Set(done.map((i) => stepKeys(rows)[i]))
   const [error, setError] = useState('')
   const [values, setValues] = useState({})
   const choiceName = useId()
@@ -338,7 +340,19 @@ function Card({ attrs, streaming, sessionId, storage }) {
     try {
       if (storageKey && !streaming && (!rawKind || rawKind === 'wizard') && version === VERSION) {
         const keys = stepKeys(rows)
-        storage?.set?.(storageKey, done.map((i) => keys[i]).filter((row) => typeof row === 'string'))
+        const now = new Set(done.map((i) => keys[i]).filter((row) => typeof row === 'string'))
+        const before = persisted.current
+        persisted.current = now
+        // Apply only this instance's changes on top of what is stored now, so a second mounted instance of the
+        // same owner/card is not overwritten with a stale snapshot (the storage API has no change subscription).
+        const added = [...now].filter((k) => !before.has(k))
+        const removed = [...before].filter((k) => !now.has(k))
+        if (added.length || removed.length) {
+          const saved = storage?.get?.(storageKey)
+          const fresh = Array.isArray(saved) ? saved.filter((v) => typeof v === 'string') : []
+          const merged = [...new Set([...fresh, ...added])].filter((k) => !removed.includes(k))
+          storage?.set?.(storageKey, merged)
+        }
       }
     } catch { /* Persistence is best-effort; local state remains usable. */ }
   }, [storage, storageKey, done, streaming, rawKind, version, rows.join('\u0000')])
