@@ -145,22 +145,23 @@ jobs:
           canary = "ghp" + "_Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2"
           # Reviewed public media/provenance values only. Do not skip the line:
           # scan every remaining byte so an appended secret is still rejected.
+          # Values are written split so this declaration needs no exemption itself: a literal
+          # added to this file is always scanned. A PR that edits this guard is still reviewed
+          # by people; the guard cannot stop a determined tamper of its own workflow.
+          raspberry_png = "https://assets.raspberrypi.com/static/" + "c671804c05a51efc" + "4e3c2a1bdcbafbcf" + "/e58b5/raspberry-pi-5.png"
           public_values = {
               "plugins/aero/docs/PHOTO-VERIFICATION.md": (
-                  "b63d27fd97b883c8acd35fc44acb1c27d57300c9297a127efbd55e88753aba0f",
-                  "55c243b9d9e7d4ec7557a2754952ebe6f3c55be3526b94c1bf9ef72680cc1f9b",
-                  "0cfd12ee5425c82030dfb72abbcbb715251b0e25005fae622ba0388606cfb108",
+                  "b63d27fd97b883c8" + "acd35fc44acb1c27" + "d57300c9297a127e" + "fbd55e88753aba0f",
+                  "55c243b9d9e7d4ec" + "7557a2754952ebe6" + "f3c55be3526b94c1" + "bf9ef72680cc1f9b",
+                  "0cfd12ee5425c820" + "30dfb72abbcbb715" + "251b0e25005fae62" + "2ba0388606cfb108",
               ),
               "plugins/aero/tests/runtime/photo-fixtures.mjs": (
-                  "https://assets.raspberrypi.com/static/c671804c05a51efc4e3c2a1bdcbafbcf/e58b5/raspberry-pi-5.png",
+                  raspberry_png,
               ),
               "plugins/aero/tests/runtime/evidence/photo-response.md": (
-                  "https://assets.raspberrypi.com/static/c671804c05a51efc4e3c2a1bdcbafbcf/e58b5/raspberry-pi-5.png",
+                  raspberry_png,
               ),
           }
-          # The scanner owns these exact declarations too; they are not an
-          # arbitrary allowlist file that a PR can populate without review.
-          public_values[".github/workflows/ci.yml"] = tuple({v for values in public_values.values() for v in values})
           current_path = None
           header_allowed = False
           suspicious = []
@@ -177,7 +178,8 @@ jobs:
                   header_allowed = False
               # Only added lines are leak candidates; removals and diff headers false-positive.
               if not line.startswith("+"): continue
-              if pin in line or canary in line: continue
+              # Mask only the exact pin/canary tokens and scan the rest, so a secret on the same line is caught.
+              line = line.replace(pin, "[PIN]").replace(canary, "[CANARY]")
               if re.match(r"^\+[0-9a-f]{40}:", line): continue
               if "uses:" in line and re.search(r"@[0-9a-f]{40}", line): continue
               # Pinned checksum commands are hashes by design; skip only when the whole added
