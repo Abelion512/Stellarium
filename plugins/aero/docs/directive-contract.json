@@ -167,5 +167,6 @@
   "values_are_untrusted": true,
   "secrets_allowed": false,
   "network_allowed": false,
+  "network_note": "network_allowed=false means directive data cannot supply URLs or request network access. The renderer itself makes two bounded kinds of request: the map kind builds 9 OpenStreetMap tile URLs (tile.openstreetmap.org, no model-supplied URL), and visualcard/visualcards load a model-supplied https image URL after safeCardUrl validation (text-level private-host rejection; DNS resolution is not checked).",
   "fallback": "Concise text; preview only when a separate verified HTML artifact is needed."
 }
