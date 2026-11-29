@@ -366,3 +366,26 @@ test('map places with a missing coordinate are rejected, not read as 0', () => {
   for (const places of ['Monas;;106.8', 'Monas;-6.17;', 'Monas;;']) assert.ok(normalize({ kind: 'map', places }).error, places)
   assert.equal(normalize({ kind: 'map', places: 'Monas;-6.17;106.8' }).error, undefined)
 })
+
+test('closing one visual-card dialog keeps the other dialog state', async () => {
+  const { product, attrsOf } = await import('./photo-fixtures.mjs')
+  if (!window.HTMLDialogElement.prototype.showModal) {
+    window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
+    window.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
+  }
+  const card = await mounted(attrsOf(product), { directive: 'visualcard' })
+  const viewer = card.node.querySelector('dialog.vc-viewer')
+  const detail = card.node.querySelector('dialog.vc-detail')
+  await act(async () => card.node.querySelector('button.vc-image').dispatchEvent(new window.MouseEvent('click', { bubbles: true })))
+  await act(async () => card.node.querySelector('button.vc-title').dispatchEvent(new window.MouseEvent('click', { bubbles: true })))
+  assert.ok(viewer.hasAttribute('open') && detail.hasAttribute('open'))
+  assert.ok(detail.querySelector('.vc-detail-body'))
+  // Closing the viewer must not reset the still-open detail dialog.
+  await act(async () => { viewer.removeAttribute('open'); viewer.dispatchEvent(new window.Event('close')) })
+  assert.ok(detail.hasAttribute('open'))
+  assert.ok(detail.querySelector('.vc-detail-body'))
+  // Closing the detail then clears it.
+  await act(async () => { detail.removeAttribute('open'); detail.dispatchEvent(new window.Event('close')) })
+  assert.ok(!detail.querySelector('.vc-detail-body'))
+  await card.close()
+})
