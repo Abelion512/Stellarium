@@ -389,3 +389,13 @@ test('closing one visual-card dialog keeps the other dialog state', async () => 
   assert.ok(!detail.querySelector('.vc-detail-body'))
   await card.close()
 })
+
+test('overlong wizard ids do not truncate into a shared progress key', async () => {
+  const stored=new Map(), prefix='x'.repeat(60)
+  const a=await mounted({id:prefix+'A',steps:'First|Second'},{stored}); await click(a.node,'Sudah'); assert.ok(a.node.textContent.includes('1 / 2')); await a.close()
+  const b=await mounted({id:prefix+'B',steps:'First|Second'},{stored}); assert.ok(b.node.textContent.includes('0 / 2')); await b.close()
+})
+
+test('map pin labels include the optional place note', async () => {
+  const card=await mounted({kind:'map',title:'Peta',places:'Monas;-6.17;106.82;Landmark'}); assert.ok(card.node.textContent.includes('Monas - Landmark')); await card.close()
+})
