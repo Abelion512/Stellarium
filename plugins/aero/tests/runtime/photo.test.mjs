@@ -50,3 +50,23 @@ test('model groups reject bad prefixes, mixed schema and invalid peers atomicall
  assert.equal(visualCardsRenderer({attrs:a,streaming:true}).props.role,'status')
  assert.equal(visualCardRenderer({attrs:attrsOf(product),streaming:true}).props.role,'status')
 })
+
+test('private and alternate-form IPv4 hosts are refused after URL normalization',()=>{
+ for(const host of ['2130706433','0x7f.1','127.1','017700000001','0177.0.0.1','100.64.0.1','100.127.255.254','169.254.169.254','10.0.0.1','192.168.1.1','172.16.0.1'])assert.equal(safeCardUrl('https://'+host+'/a'),null,host)
+ assert.ok(safeCardUrl('https://100.128.0.1/a'))
+})
+
+test('visualcards require contiguous group keys starting at a',()=>{
+ const one=attrsOf(product)
+ const group=k=>Object.fromEntries(Object.entries(one).map(([f,v])=>[k+'_'+f,v]))
+ for(const keys of [['a','c'],['b'],['a','b','d']]){
+  const attrs=Object.assign({},...keys.map(group))
+  assert.equal(visualCardsRenderer({attrs,streaming:false,sessionId:'t'}).props.role,'alert',keys.join())
+ }
+ assert.equal(visualCardsRenderer({attrs:Object.assign({},group('a'),group('b')),streaming:false,sessionId:'t'}).props.children.length,2)
+})
+
+test('visual cards without host session atoms still render',()=>{
+ const el=visualCardRenderer({attrs:attrsOf(product),streaming:false,sessionId:'t',hostState:undefined})
+ assert.equal(el.props.data.title,product.title)
+})
