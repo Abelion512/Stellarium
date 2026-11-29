@@ -44,6 +44,9 @@ class DirectiveContractTests(unittest.TestCase):
         self.assertTrue(self.contract["values_are_untrusted"])
         self.assertFalse(self.contract["secrets_allowed"])
         self.assertFalse(self.contract["network_allowed"])
+        note = self.contract["network_note"]
+        self.assertIn("OpenStreetMap", note)
+        self.assertIn("visualcard", note)
         self.assertNotIn("fetch(", self.source)
         self.assertNotIn("openExternal", self.source)
 
