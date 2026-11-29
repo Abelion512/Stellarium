@@ -419,6 +419,20 @@ test('double click on a submit sends one message, not two', async () => {
   await card.close()
 })
 
+test('a rejected submit is not remembered: the same prompt retried reaches the host and errors again', async () => {
+  const submit = sdk.host.composer.submit
+  const seen = []
+  try {
+    sdk.host.composer.submit = (...args) => { seen.push(args); return false }
+    const card = await mounted({ steps: 'Retry me' })
+    await click(card.node, 'Bantu'); assert.ok(card.node.querySelector('[role=alert]'))
+    await click(card.node, 'Bantu'); assert.equal(seen.length, 2)
+    sdk.host.composer.submit = (...args) => { seen.push(args); return true }
+    await click(card.node, 'Bantu'); assert.equal(seen.length, 3)
+    assert.equal(card.node.querySelector('[role=alert]'), null)
+    await card.close()
+  } finally { sdk.host.composer.submit = submit }
+})
 test('credential-like form fields are refused instead of rendered as inputs', async () => {
   for (const fields of ['Nama|Password', 'API key|Nama', 'Kata sandi', 'PIN|Nama', 'Token akses']) {
     const card = await mounted({ kind: 'form', title: 'Akun', fields })
