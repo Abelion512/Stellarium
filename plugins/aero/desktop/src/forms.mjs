@@ -10,7 +10,7 @@
  *            g2_options=...  submit="Simpan keputusan"
  * quiz:      questions="Q1|Q2"  q1_options="A|B|C|D"  q1_answer="B"  q1_explain="Why"
  */
-import { createElement as h, useState } from 'react'
+import { createElement as h, useState, useId } from 'react'
 
 const MAX_RAW = 2048
 
@@ -92,6 +92,7 @@ export const formsCss = `
 `
 
 export function InterviewView({ model, title, owner, send, setError }) {
+  const uid = useId()
   const [picked, setPicked] = useState({})
   const ready = model.groups.every((_, i) => Number.isInteger(picked[i]))
   const submit = () => {
@@ -103,7 +104,7 @@ export function InterviewView({ model, title, owner, send, setError }) {
     ...model.groups.map((g, gi) => h('fieldset', { key: gi },
       h('legend', null, g.label),
       ...g.options.map((o, oi) => h('label', { key: oi },
-        h('input', { type: 'radio', name: `aero-int-${gi}`, checked: picked[gi] === oi, onChange: () => setPicked(p => ({ ...p, [gi]: oi })) }),
+        h('input', { type: 'radio', name: `aero-int-${uid}-${gi}`, checked: picked[gi] === oi, onChange: () => setPicked(p => ({ ...p, [gi]: oi })) }),
         h('span', null, (/^[A-Z][.)]/.test(o.title) ? '' : `${'ABCDEF'[oi]}. `) + o.title),
         o.desc ? h('span', null, o.desc) : null)))),
     h('button', { type: 'button', disabled: !owner || !ready, onClick: submit }, model.submit))
