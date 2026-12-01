@@ -49,8 +49,12 @@ jobs:
   evaluate:
     # Never loop on our own check run or workflow, and skip unrelated check_run
     # events with no associated PR.
+    # A pull_request_review run on a fork PR gets a read-only token and cannot
+    # publish checks; the check_run, workflow_run and 15-minute sweep events
+    # re-evaluate with a write token, so skip it instead of failing.
     if: >-
-      ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.name != 'merge gate') &&
+      ${{ (github.event_name != 'pull_request_review' || github.event.pull_request.head.repo.full_name == github.repository) &&
+          (github.event_name != 'workflow_run' || github.event.workflow_run.name != 'merge gate') &&
           (github.event_name != 'check_run' || github.event.check_run.name != 'merge-gate') }}
     runs-on: ubuntu-latest
     steps:
