@@ -85,6 +85,27 @@ class CredentialPublicValues(unittest.TestCase):
         self.assertEqual(self.scan('docs/x.md', pin + ' token="' + 'ghp_' + 'Y' * 30 + '"'), 7)
         self.assertEqual(self.scan('docs/x.md', canary + ' token="' + 'sk-proj-' + 'Y' * 30 + '"'), 7)
 
+    def test_pin_and_canary_inside_a_longer_secret_are_not_masked(self):
+        pin = '9a85916c' + '87d56c2ca00b02' + 'fad8918f93ef1816e9'
+        canary = 'ghp' + '_Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2'
+        for known in (pin, canary):
+            for wrapped in ('sk-' + known, known + '=', '+' + known):
+                with self.subTest(wrapped=wrapped[:14]):
+                    self.assertEqual(self.scan('docs/x.md', 'token="' + wrapped + '"'), 7)
+        self.assertEqual(self.scan('docs/x.md', 'ref @' + pin), 0)
+
+    def test_public_values_are_pinned_to_the_reviewed_paths(self):
+        owned = {path: tuple(len(value) for value in values) for path, values in public_values().items()}
+        self.assertEqual(sorted(owned), [
+            'plugins/aero/docs/PHOTO-VERIFICATION.md',
+            'plugins/aero/tests/runtime/evidence/photo-response.md',
+            'plugins/aero/tests/runtime/photo-fixtures.mjs',
+        ])
+        self.assertEqual(owned['plugins/aero/docs/PHOTO-VERIFICATION.md'], (64, 64, 64))
+        for path in ('plugins/aero/tests/runtime/photo-fixtures.mjs', 'plugins/aero/tests/runtime/evidence/photo-response.md'):
+            self.assertEqual(len(public_values()[path]), 1)
+            self.assertTrue(public_values()[path][0].startswith('https://assets.raspberrypi.com/'))
+
     def test_new_file_header_cannot_reuse_previous_path_exemption(self):
         path, values = next(iter(public_values().items()))
         value = values[0]

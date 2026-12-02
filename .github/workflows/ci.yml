@@ -178,8 +178,9 @@ jobs:
                   header_allowed = False
               # Only added lines are leak candidates; removals and diff headers false-positive.
               if not line.startswith("+"): continue
-              # Mask only the exact pin/canary tokens and scan the rest, so a secret on the same line is caught.
-              line = line.replace(pin, "[PIN]").replace(canary, "[CANARY]")
+              # Mask only standalone pin/canary tokens and scan the rest, so a secret that contains or touches one is still caught.
+              for known, mask in ((pin, "[PIN]"), (canary, "[CANARY]")):
+                  line = re.sub(r"(?<![A-Za-z0-9_+=-])" + re.escape(known) + r"(?![A-Za-z0-9_+=-])", mask, line)
               if re.match(r"^\+[0-9a-f]{40}:", line): continue
               if "uses:" in line and re.search(r"@[0-9a-f]{40}", line): continue
               # Pinned checksum commands are hashes by design; skip only when the whole added
@@ -216,6 +217,10 @@ jobs:
                   print(f"::error::  {kind}: {hint}")
               sys.exit(7)
           print("credential-guard: no obvious secret shape in diff")
+      - name: credential scanner regressions (after the scan, so PR code cannot alter the checkout the scan reads)
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: python -m unittest discover -s .github/tests -p test_credential_public_values.py -v
       - name: warn on naked env files in changed tree
         run: |
           if [ -n "${{ github.event.pull_request.base.sha }}" ]; then

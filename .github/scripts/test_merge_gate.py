@@ -104,6 +104,41 @@ class MergeGateTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(any("untrusted" in reason for reason in reasons))
 
+    def test_own_gate_job_is_ignored_but_lookalikes_are_not(self):
+        checks, threads, reviews = green_inputs()
+        base = len(checks)
+        own = check("evaluate", status="in_progress", conclusion=None, run=900)
+        own_failed = check("evaluate", conclusion="failure", run=901)
+        flows = workflows_for(checks)
+        flows["900"] = merge_gate.GATE_WORKFLOW
+        flows["901"] = merge_gate.GATE_WORKFLOW
+        ok, reasons = evaluate(pr(), checks + [own, own_failed], threads, reviews, workflows=flows)
+        self.assertTrue(ok, reasons)
+        self.assertEqual(len(checks), base)
+        other = check("evaluate", conclusion="failure", run=902)
+        flows["902"] = ".github/workflows/other.yml"
+        ok, reasons = evaluate(pr(), checks + [other], threads, reviews, workflows=flows)
+        self.assertFalse(ok)
+        forged = check("evaluate", conclusion="failure", slug="evil-app", run=900)
+        ok, reasons = evaluate(pr(), checks + [forged], threads, reviews, workflows=flows)
+        self.assertFalse(ok)
+        ok, reasons = evaluate(pr(), checks + [own_failed], threads, reviews, workflows=flows,
+                               changed_files={merge_gate.GATE_WORKFLOW})
+        self.assertFalse(ok)
+
+    def test_changed_files_keep_rename_sources_and_fail_closed_when_capped(self):
+        listing = [{"filename": "new/merge-gate.yml", "previous_filename": merge_gate.GATE_WORKFLOW},
+                   {"filename": "a.py"}]
+        with patch.object(merge_gate, "api_pages", return_value=listing), \
+                patch.object(merge_gate, "repo_path", side_effect=lambda suffix: suffix):
+            paths = merge_gate.load_changed_files(1)
+        self.assertEqual(paths, {"new/merge-gate.yml", merge_gate.GATE_WORKFLOW, "a.py"})
+        capped = [{"filename": "f" + str(index)} for index in range(merge_gate.FILES_API_LIMIT)]
+        with patch.object(merge_gate, "api_pages", return_value=capped), \
+                patch.object(merge_gate, "repo_path", side_effect=lambda suffix: suffix):
+            with self.assertRaises(merge_gate.GateError):
+                merge_gate.load_changed_files(1)
+
     def test_missing_check_blocks(self):
         checks, threads, reviews = green_inputs()
         ok, reasons = evaluate(pr(), checks[1:], threads, reviews, workflows=workflows_for(green_inputs()[0]))
