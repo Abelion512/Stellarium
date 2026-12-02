@@ -18,7 +18,7 @@ disable =
 [TYPECHECK]
 # The plugin imports the Hermes host (`agent.*`), tests import `hermes_cli`,
 # the diagram generators import Pillow plus their sibling `_font` helper, and
-# script tests import PyYAML; none is installed in this job. Exempting only
+# script tests import PyYAML, and the Aero live smoke imports websockets (an optional dependency of a script that only runs against a live WebApp); none is installed in this job. Exempting only
 # those modules keeps import-error enabled, so typos in standard-library or
 # first-party imports are still caught.
 ignored-modules =
@@ -26,4 +26,5 @@ ignored-modules =
     hermes_cli,
     PIL,
     yaml,
-    _font
+    _font,
+    websockets
