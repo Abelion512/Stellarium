@@ -4,12 +4,12 @@ import {referenceCss} from './reference-style.mjs';
 // Photo controls act only on the supplied image. Card body opens the product/place detail
 // dialog; the image button opens only the image viewer. No commerce or map action.
 export function VisualCard({data,sessionId,hostState}){
- const [failed,setFailed]=useState(false),[expanded,setExpanded]=useState(false),[zoom,setZoom]=useState(false),[detail,setDetail]=useState(false);
+ const [failed,setFailed]=useState(false),[loaded,setLoaded]=useState(false),[expanded,setExpanded]=useState(false),[zoom,setZoom]=useState(false),[detail,setDetail]=useState(false);
  const viewer=useRef(null),detailDialog=useRef(null),opener=useRef(null),restoreFocus=useRef(true),openSnapshot=useRef(null),e=React.createElement;
  // Hosts without session atoms still render the card; only the cross-chat close guard is skipped.
  const liveAtoms=()=>[hostState?.activeSessionId,hostState?.focusedSessionId,hostState?.focusedStoredSessionId,hostState?.connectionId].filter(a=>typeof a?.get==='function'&&typeof a?.listen==='function');
  const takeSnapshot=()=>{openSnapshot.current=liveAtoms().map(a=>a.get())};
- const sourceHost=new URL(data.source).hostname;
+ const sourceHost=new URL(data.source).hostname,imageHost=new URL(data.image).hostname;
  const sourceLabel=data.kind==='product'?'Lihat produk':'Buka sumber';
  const closeViewer=()=>viewer.current?.close();
  const closeDetail=()=>detailDialog.current?.close();
@@ -45,6 +45,7 @@ export function VisualCard({data,sessionId,hostState}){
  return e('article',{className:'hermes-visual-card','aria-label':`${data.kind==='product'?'Produk':'Tempat'}: ${data.title}`,onClick:bodyClick},
   e('style',null,referenceCss),
   failed?e('div',{className:'vc-image'},e('p',{className:'vc-failed',role:'status'},'Gambar tidak dapat dimuat. Informasi dan sumber tetap tersedia.')):
+   !loaded?e('button',{className:'vc-image vc-load',type:'button','aria-label':'Muat gambar '+data.title+' dari '+imageHost,onClick:()=>setLoaded(true)},'Muat gambar dari '+imageHost):
    e('button',{className:'vc-image',type:'button','aria-label':'Perbesar gambar '+data.title,onClick:openViewer},e('img',{src:data.image,alt:data.alt,referrerPolicy:'no-referrer',loading:'eager',decoding:'async',onError:()=>setFailed(true)})),
   // Title stays visually plain text; it is the keyboard-reachable detail opener.
   e('h3',null,e('button',{className:'vc-title',type:'button','aria-label':'Detail '+data.title,onClick:openDetail},data.title)),
