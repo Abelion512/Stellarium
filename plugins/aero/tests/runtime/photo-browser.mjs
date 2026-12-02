@@ -20,6 +20,10 @@ try{
   await page.setViewportSize({width,height:900});await page.evaluate(raw=>window.photoRender(raw),raw)
   await page.getByRole('article').nth(1).waitFor();assert.equal(await page.locator('.vc-price').count(),2)
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false)
+  // Images are click-to-load: nothing is fetched until the viewer opts in (state persists across same-card re-renders).
+  const loadButton=page.getByRole('article').first().getByRole('button',{name:/^Muat gambar/})
+  if(width===320){assert.equal(await page.getByRole('article').first().locator('button.vc-image img').count(),0,'image must not load before click');assert.equal(await loadButton.count(),1)}
+  if(await loadButton.count())await loadButton.click()
   const trigger=page.getByRole('article').first().getByRole('button',{name:/^Perbesar gambar/});await trigger.click()
   const modal=page.getByRole('dialog');await modal.waitFor()
   assert.equal(await modal.locator('h3,ul,.vc-summary,.vc-caveat').count(),0)
