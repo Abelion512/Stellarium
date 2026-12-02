@@ -25,6 +25,8 @@ GATE_JOB_NAME = "evaluate"
 GATE_WORKFLOW = ".github/workflows/merge-gate.yml"
 # The pull request files API returns at most this many entries.
 FILES_API_LIMIT = 3000
+# Workflow events that belong to a pull request even when GitHub lists none.
+PR_EVENTS = frozenset({"pull_request", "pull_request_target", "pull_request_review"})
 # Workflow checks need a real success: a skipped security/quality check must
 # not pass. Kept strict so a failed reevaluation cannot leave a stale green.
 # External review apps may skip when they find no findings.
@@ -477,13 +479,18 @@ def publish_blocking(head_sha: str, reason: str, pr_number: int | None = None) -
         print("::error::could not publish blocking merge gate: " + str(exc))
 
 
+def open_pull_targets() -> list[tuple[int, str | None]]:
+    """Every open PR with its head SHA."""
+    pulls = api_pages(repo_path("/pulls?state=open"), "pulls")
+    return [(item["number"], valid_sha((item.get("head") or {}).get("sha")))
+            for item in pulls if isinstance(item.get("number"), int)]
+
+
 def targets() -> list[tuple[int, str | None]]:
     """PR numbers and head SHAs derived from the current event."""
     event = os.environ.get("GITHUB_EVENT_NAME", "")
     if event == "schedule":
-        pulls = api_pages(repo_path("/pulls?state=open"), "pulls")
-        return [(item["number"], valid_sha((item.get("head") or {}).get("sha")))
-                for item in pulls if isinstance(item.get("number"), int)]
+        return open_pull_targets()
     path = os.environ.get("GITHUB_EVENT_PATH")
     if not path or not Path(path).is_file():
         return []
@@ -494,8 +501,17 @@ def targets() -> list[tuple[int, str | None]]:
         run = data.get(event) or {}
         sha = valid_sha(run.get("head_sha"))
         prs = run.get("pull_requests") or []
-        return [(item["number"], sha) for item in prs
-                if isinstance(item, dict) and isinstance(item.get("number"), int)]
+        listed = [(item["number"], sha) for item in prs
+                  if isinstance(item, dict) and isinstance(item.get("number"), int)]
+        if listed:
+            return listed
+        # GitHub leaves pull_requests empty for a fork-head PR, and a workflow
+        # started by pull_request_target reports the base SHA. Look the PRs up
+        # instead of leaving the gate stale until the throttled schedule runs.
+        pulls = open_pull_targets()
+        if event == "workflow_run" and run.get("event") in PR_EVENTS:
+            return pulls
+        return [item for item in pulls if sha and item[1] == sha]
     pr = data.get("pull_request")
     if isinstance(pr, dict) and isinstance(pr.get("number"), int):
         return [(pr["number"], valid_sha((pr.get("head") or {}).get("sha")))]

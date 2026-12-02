@@ -365,6 +365,42 @@ class MergeGateApiTest(unittest.TestCase):
             self.assertEqual(merge_gate.main(["--auto"]), 2)
             self.assertEqual(runner.call_count, 2)
 
+    def _targets(self, event, payload, open_pulls):
+        import json, os, tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+            json.dump(payload, handle)
+        env = {"GITHUB_EVENT_NAME": event, "GITHUB_EVENT_PATH": handle.name}
+        try:
+            with patch.dict(os.environ, env), \
+                 patch.object(merge_gate, "open_pull_targets", return_value=open_pulls):
+                return merge_gate.targets()
+        finally:
+            os.unlink(handle.name)
+
+    def test_listed_pull_requests_are_used(self):
+        payload = {"check_run": {"head_sha": "b" * 40, "pull_requests": [{"number": 7}]}}
+        self.assertEqual(self._targets("check_run", payload, [(9, "c" * 40)]), [(7, "b" * 40)])
+
+    def test_fork_check_run_finds_pr_by_head_sha(self):
+        payload = {"check_run": {"head_sha": "b" * 40, "pull_requests": []}}
+        opens = [(9, "c" * 40), (30, "b" * 40)]
+        self.assertEqual(self._targets("check_run", payload, opens), [(30, "b" * 40)])
+
+    def test_unrelated_check_run_targets_nothing(self):
+        payload = {"check_run": {"head_sha": "d" * 40, "pull_requests": []}}
+        self.assertEqual(self._targets("check_run", payload, [(30, "b" * 40)]), [])
+
+    def test_fork_workflow_run_from_pull_request_target_sweeps_open_prs(self):
+        # Such a run reports the base SHA, so only the event type identifies it.
+        payload = {"workflow_run": {"head_sha": "e" * 40, "event": "pull_request_target",
+                                    "pull_requests": []}}
+        opens = [(9, "c" * 40), (30, "b" * 40)]
+        self.assertEqual(self._targets("workflow_run", payload, opens), opens)
+
+    def test_workflow_run_from_push_does_not_sweep(self):
+        payload = {"workflow_run": {"head_sha": "e" * 40, "event": "push", "pull_requests": []}}
+        self.assertEqual(self._targets("workflow_run", payload, [(30, "b" * 40)]), [])
+
     def test_non_main_base_is_skipped(self):
         payload = pr(base={"ref": "release/1.0"}, state="open")
         with patch.object(merge_gate, "load_pr", return_value=payload), \
