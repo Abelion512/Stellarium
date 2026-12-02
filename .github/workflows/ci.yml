@@ -120,6 +120,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
+      - name: credential scanner regressions
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: python -m unittest discover -s .github/tests -p test_credential_public_values.py -v
       - name: fail on obvious credential shapes in PR diff
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
