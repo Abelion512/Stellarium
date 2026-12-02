@@ -336,6 +336,9 @@ test('visual card separates image viewer, product detail and labeled source butt
     window.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
   }
   const card = await mounted(attrsOf(product), { directive: 'visualcard' })
+  assert.ok(!card.node.querySelector('button.vc-image img'), 'image must not load before the viewer opts in')
+  assert.ok(card.node.querySelector('button.vc-load').textContent.startsWith('Muat gambar dari '))
+  await act(async () => card.node.querySelector('button.vc-load').dispatchEvent(new window.MouseEvent('click', { bubbles: true })))
   const img = card.node.querySelector('button.vc-image')
   const title = card.node.querySelector('button.vc-title')
   assert.equal(img.getAttribute('aria-label'), 'Perbesar gambar ' + product.title)
@@ -384,6 +387,7 @@ test('closing one visual-card dialog keeps the other dialog state', async () => 
     window.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
   }
   const card = await mounted(attrsOf(product), { directive: 'visualcard' })
+  await act(async () => card.node.querySelector('button.vc-load').dispatchEvent(new window.MouseEvent('click', { bubbles: true })))
   const viewer = card.node.querySelector('dialog.vc-viewer')
   const detail = card.node.querySelector('dialog.vc-detail')
   await act(async () => card.node.querySelector('button.vc-image').dispatchEvent(new window.MouseEvent('click', { bubbles: true })))
@@ -496,6 +500,7 @@ test('stale close event does not clear a reopened viewer; a session change durin
   }
   const atom = sdk.host.state.activeSessionId
   const card = await mounted(attrsOf(product), { directive: 'visualcard' })
+  await act(async () => card.node.querySelector('button.vc-load').dispatchEvent(new window.MouseEvent('click', { bubbles: true })))
   const viewer = card.node.querySelector('dialog.vc-viewer'), image = card.node.querySelector('button.vc-image')
   const open = () => act(async () => image.dispatchEvent(new window.MouseEvent('click', { bubbles: true })))
   await open()
