@@ -749,3 +749,24 @@ test('stale close event does not clear a reopened viewer; a session change durin
   assert.ok(!viewer.hasAttribute('open'))
   await card.close()
 })
+
+test('same prompt from two different cards is not swallowed as a double click', async () => {
+  sdk.calls.length = 0
+  const a = await mounted({ id: 'a', kind: 'choice', title: 'Sama', options: 'Satu|Dua' })
+  const b = await mounted({ id: 'b', kind: 'choice', title: 'Sama', options: 'Satu|Dua' })
+  for (const c of [a, b]) { await act(async () => c.node.querySelectorAll('input')[0].click()); await click(c.node, 'Kirim jawaban') }
+  assert.equal(sdk.calls.length, 2)
+  await a.close(); await b.close()
+})
+
+test('disabled send button does not offer a new send when the selection is empty', async () => {
+  sdk.calls.length = 0
+  const card = await mounted({ kind: 'choice', title: 'Kosong', options: 'Satu|Dua' })
+  await act(async () => card.node.querySelectorAll('input')[0].click())
+  await click(card.node, 'Kirim jawaban')
+  await act(async () => card.node.querySelectorAll('input')[0].click())
+  const btn = [...card.node.querySelectorAll('button')].find(b => /^(Terkirim|Kirim)/.test(b.textContent))
+  assert.ok(btn.disabled)
+  assert.notEqual(btn.textContent, 'Kirim pilihan baru')
+  await card.close()
+})
