@@ -55,7 +55,7 @@ from the question. Do not ask them to write a directive or name a component.
 | Practice questions with feedback | quiz | questions="Q1" q1_options="A\|B\|C" q1_answer="B" q1_explain="Why B" |
 | Numeric comparison | chart | labels="A\|B\|C" values="12\|8\|20" unit="units" source="Illustrative example" |
 | Tabular data | table | columns="Name\|Price\|Source" rows="Item A;10;shop-a.example\|Item B;20;shop-b.example" |
-| Places on a map | map | places="Monas;-6.1754;106.8272;Landmark\|Kota Tua;-6.1352;106.8133;Old town" (name;lat;lon;note, static OSM tiles)
+| Places on a map | map | places="Monas;-6.1754;106.8272;Landmark\|Kota Tua;-6.1352;106.8133;Old town" (name;lat;lon;note; default keyless Google embed, OSM pan/zoom behind "Peta statis")
 
 Examples, one per ordinary request:
 
@@ -78,8 +78,14 @@ fraction digits. No exponents, percentages in values, expressions or formulas.
 Use unit for the unit. Choice multiple is exactly true or false; duplicate
 options are invalid. Map takes 1-5 places, each name;latitude;longitude with
 an optional short note; the renderer builds the OpenStreetMap tile URLs, so
-never put URLs in places. The map is a static tile image with labeled pins,
-not an interactive map - say so when that distinction matters. Notes stay local until submit and are not persisted.
+never put URLs in places. By default the card embeds one keyless Google Maps
+iframe per place, so the coordinates (and the viewer's IP address) are sent to
+Google as soon as the card renders; that legacy embed endpoint is undocumented
+and may change. Each place also has a "Buka di Google Maps" link. The "Peta
+statis" toggle switches to an interactive OpenStreetMap pan/zoom view with
+labeled pins and renderer-built tile URLs (no Google request in that view) —
+do not call that view a static image. Mention the Google disclosure when place
+privacy matters. Notes stay local until submit and are not persisted.
 
 Use one dominant visual plus one short takeaway, not every kind at once. If a
 visual cannot express the answer honestly, use concise text instead. Local
@@ -141,4 +147,4 @@ The `example.com` URLs in that example are documentation placeholders. Never emi
 
 For places, or a single product, use `visualcards` for 1-5 peer cards by prefixing every attribute a_, b_, c_, d_, e_. Total directive attributes must remain within2000characters. Values are plain text, never code. Keep each directive on its own line, without braces/newlines inside values. Photo click opens only the image/source viewer; titles remain text. The row scrolls horizontally on small screens. No purchase, reservation, map API, video generation, download or arbitrary HTML is supplied by these directives.
 
-The photo path has manual-fixture tests, not fresh live-model selection proof. It does not authorize a model/provider switch or paid call. Native maps remain blocked until net-zero billing with no PAYG is proven and approved. Never substitute another map provider silently.
+The photo path has manual-fixture tests, not fresh live-model selection proof. It does not authorize a model/provider switch or paid call. The map kind above is the approved native map path (keyless Google embed by default, coordinates sent to Google on render, OpenStreetMap behind "Peta statis"). Never substitute another map provider silently.
