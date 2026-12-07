@@ -270,8 +270,14 @@ function renderTable(p) {
   ] }) })]
 }
 
-function renderStaticMap(p) {
-  const { model, muted, button, setMapStatic } = p
+function MapView({ model, muted, button, setMapStatic }) {
+  // null view = auto-fit (integer origin below); any drag/zoom stores a fractional origin. Not persisted.
+  const [view, setView] = useState(null)
+  const gridRef = useRef(null)
+  const dragRef = useRef(null)
+  const zoomRef = useRef(() => {})
+  const wheelAccRef = useRef(0)
+  const zoomLevelRef = useRef(0)
   // Unwrap longitudes around the first place so a set that crosses the antimeridian stays contiguous.
   const lon0 = model.places[0].lon
   const places = model.places.map(x => ({ ...x, ulon: lon0 + ((((x.lon - lon0 + 540) % 360) + 360) % 360 - 180) }))
@@ -280,7 +286,7 @@ function renderStaticMap(p) {
   const lonC = (Math.max(...lons) + Math.min(...lons)) / 2
   const mercY = (lat, scale) => { const r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * scale }
   // Highest zoom whose 3x3 tile grid still contains every pin inside its clamp margins.
-  let zoom = 0
+  let autoZoom = 0
   for (let z = 14; z >= 0; z--) {
     const sc = 2 ** z
     const cx0 = Math.floor((lonC + 180) / 360 * sc), cy0 = Math.floor(mercY(latC, sc))
@@ -288,40 +294,103 @@ function renderStaticMap(p) {
       const l = ((x.ulon + 180) / 360 * sc - (cx0 - 1)) / 3, t = (mercY(x.lat, sc) - (cy0 - 1)) / 3
       return l >= 0.02 && l <= 0.98 && t >= 0.06 && t <= 0.94
     })
-    if (fits) { zoom = z; break }
+    if (fits) { autoZoom = z; break }
   }
+  // Keep oy inside the tile rows the ty clamp can show. Canonical ox in [0, sc) is the one window every
+  // view shares (auto, drag, zoom): tiles take tx mod sc and pins use the world copy nearest the viewport
+  // centre (below), so a whole-world canonical jump never moves a pin relative to its tile.
+  const clampOy = (oy, z) => { const sc = 2 ** z; return Math.min(Math.max(oy, 0), Math.max(sc >= 3 ? sc - 3 : sc - 1, 0)) }
+  const canonOx = (ox, z) => { const sc = 2 ** z; return ((ox % sc) + sc) % sc }
+  const autoScale = 2 ** autoZoom
+  const autoOx = canonOx(Math.floor((lonC + 180) / 360 * autoScale) - 1, autoZoom)
+  const autoOy = clampOy(Math.floor(mercY(latC, autoScale)) - 1, autoZoom)
+  const applyZoom = (dir) => setView(prev => {
+    const cur = prev || { zoom: autoZoom, ox: autoOx, oy: autoOy }
+    const nz = Math.min(18, Math.max(0, cur.zoom + dir))
+    if (nz === cur.zoom) return prev
+    const ratio = 2 ** (nz - cur.zoom)
+    return { zoom: nz, ox: canonOx((cur.ox + 1.5) * ratio - 1.5, nz), oy: clampOy((cur.oy + 1.5) * ratio - 1.5, nz) }
+  })
+  useEffect(() => { zoomRef.current = applyZoom })
+  // Native wheel: React synthetic wheel handlers may be passive, so preventDefault needs a real listener.
+  useEffect(() => {
+    const el = gridRef.current
+    if (!el) return undefined
+    // Accumulate trackpad deltas: one zoom step per 50 accumulated, and only then preventDefault —
+    // at the 0/18 clamp the page keeps its scroll instead of the map trapping it.
+    const onWheel = (e) => {
+      wheelAccRef.current += e.deltaY
+      if (Math.abs(wheelAccRef.current) < 50) return
+      const dir = wheelAccRef.current < 0 ? 1 : -1
+      wheelAccRef.current = 0
+      const z = zoomLevelRef.current
+      if ((dir > 0 && z >= 18) || (dir < 0 && z <= 0)) return
+      e.preventDefault(); zoomRef.current(dir)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [])
+  const base = view || { zoom: autoZoom, ox: autoOx, oy: autoOy }
+  const { zoom, ox, oy } = base
+  useEffect(() => { zoomLevelRef.current = zoom })
   const scale = 2 ** zoom
   const toX = lon => (lon + 180) / 360 * scale
   const toY = lat => mercY(lat, scale)
-  const cx = Math.floor(toX(lonC))
-  const cy = Math.floor(toY(latC))
+  // Fractional origin: the tile layer is shifted left/up by the fractional part (below) and one extra
+  // column/row renders when frac > 0, so floor-ed tiles line up with fractional pins everywhere.
+  const fracX = ox - Math.floor(ox), fracY = oy - Math.floor(oy)
+  const tileCols = fracX > 0 ? 4 : 3, tileRows = fracY > 0 ? 4 : 3
   const tiles = []
-  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-    const tx = ((cx + dx) % scale + scale) % scale
-    const ty = Math.min(Math.max(cy + dy, 0), scale - 1)
-    tiles.push({ key: `${zoom}/${tx}/${ty}`, src: `https://tile.openstreetmap.org/${zoom}/${tx}/${ty}.png` })
+  for (let row = 0; row < tileRows; row++) for (let col = 0; col < tileCols; col++) {
+    const tx = ((Math.floor(ox) + col) % scale + scale) % scale
+    const ty = Math.min(Math.max(Math.floor(oy) + row, 0), scale - 1)
+    tiles.push({ key: `${zoom}/${tx}/${ty}#${row * tileCols + col}`, src: `https://tile.openstreetmap.org/${zoom}/${tx}/${ty}.png` })
   }
-  const pins = places.map((pl, i) => ({
-    ...pl, i,
-    left: Math.min(Math.max((toX(pl.ulon) - (cx - 1)) / 3 * 100, 2), 98),
-    top: Math.min(Math.max((toY(pl.lat) - (cy - 1)) / 3 * 100, 6), 94),
-  }))
-  return [jsxs('div', { key: 'map', style: { marginTop: 8 }, children: [
-    jsxs('div', { key: 'grid', style: { position: 'relative', display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', overflow: 'hidden', borderRadius: 8, border: '1px solid var(--ui-stroke-secondary, var(--border))' }, children: [
-      ...tiles.map(t => jsx('img', { key: t.key, src: t.src, alt: '', loading: 'lazy', draggable: false, style: { width: '100%', height: 'auto', aspectRatio: '1 / 1', margin: 0, display: 'block', userSelect: 'none' } })),
+  // No pin clamp: the grid's overflow hidden clips pins that leave the viewport. Each pin uses the
+  // world copy nearest the viewport centre tile, matching the canonical ox window above. (At zoom 0-1,
+  // where the viewport is wider than the world, a pin exactly antipodal to the centre is a copy tie.)
+  const pins = places.map((pl, i) => {
+    const pinX = toX(pl.ulon) + scale * Math.round((ox + 1.5 - toX(pl.ulon)) / scale)
+    return { ...pl, i, left: (pinX - ox) / 3 * 100, top: (toY(pl.lat) - oy) / 3 * 100 }
+  })
+  const onPointerDown = (e) => {
+    if (dragRef.current) return
+    try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch { /* Capture is best-effort. */ }
+    dragRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, ox, oy, zoom }
+  }
+  const onPointerMove = (e) => {
+    const drag = dragRef.current
+    if (!drag || e.pointerId !== drag.pointerId) return
+    const rect = e.currentTarget.getBoundingClientRect?.()
+    if (!rect?.width || !rect?.height) return
+    setView({ zoom: drag.zoom, ox: canonOx(drag.ox - (e.clientX - drag.x) / rect.width * 3, drag.zoom), oy: clampOy(drag.oy - (e.clientY - drag.y) / rect.height * 3, drag.zoom) })
+  }
+  const endDrag = (e) => {
+    if (!dragRef.current || e.pointerId !== dragRef.current.pointerId) return
+    dragRef.current = null
+    try { e.currentTarget.releasePointerCapture?.(e.pointerId) } catch { /* Capture is best-effort. */ }
+  }
+  return jsxs('div', { style: { marginTop: 8 }, children: [
+    jsxs('div', { key: 'grid', ref: gridRef, onPointerDown, onPointerMove, onPointerUp: endDrag, onPointerCancel: endDrag, style: { position: 'relative', aspectRatio: '1 / 1', overflow: 'hidden', borderRadius: 8, border: '1px solid var(--ui-stroke-secondary, var(--border))', touchAction: 'none', cursor: 'grab' }, children: [
+      jsx('div', { key: 'tiles', style: { position: 'absolute', left: `${-(fracX / 3 * 100)}%`, top: `${-(fracY / 3 * 100)}%`, width: `${tileCols / 3 * 100}%`, height: `${tileRows / 3 * 100}%`, display: 'grid', gridTemplateColumns: `repeat(${tileCols}, 1fr)`, pointerEvents: 'none' }, children: tiles.map(t => jsx('img', { key: t.key, src: t.src, alt: '', loading: 'lazy', draggable: false, style: { width: '100%', height: 'auto', aspectRatio: '1 / 1', margin: 0, display: 'block', userSelect: 'none' } })) }),
       ...pins.map(pl => jsxs('div', { key: 'pin' + pl.i, style: { position: 'absolute', left: pl.left + '%', top: pl.top + '%', transform: 'translate(-50%, -100%)', textAlign: 'center', pointerEvents: 'none' }, children: [
         jsx('div', { key: 'dot', style: { width: 10, height: 10, margin: '0 auto', borderRadius: '50%', background: '#000', border: '2px solid #fff' } }),
         jsxs('div', { key: 'lbl', style: { ...muted, marginTop: 2, padding: '1px 4px', background: 'rgba(255,255,255,0.85)', borderRadius: 4, display: 'inline-block', color: '#000' }, children: pl.note ? pl.name + ' - ' + pl.note : pl.name }),
       ] })),
     ] }),
-    jsx('button', { key: 'gmap', type: 'button', style: { ...button, marginTop: 6 }, onClick: () => setMapStatic(false), children: 'Peta Google' }),
-    jsxs('div', { key: 'attr', style: { ...muted, marginTop: 4 }, children: ['Peta statis - bukan peta interaktif. © ', jsx('a', { key: 'osm', href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noreferrer', children: 'OpenStreetMap contributors' })] }),
-  ] })]
+    jsxs('div', { key: 'controls', style: { display: 'flex', gap: 6, marginTop: 6 }, children: [
+      jsx('button', { key: 'zin', type: 'button', 'aria-label': 'Perbesar', title: 'Perbesar', style: button, onClick: () => applyZoom(1), children: '+' }),
+      jsx('button', { key: 'zout', type: 'button', 'aria-label': 'Perkecil', title: 'Perkecil', style: button, onClick: () => applyZoom(-1), children: '\u2212' }),
+      jsx('button', { key: 'home', type: 'button', 'aria-label': 'Atur ulang tampilan', title: 'Atur ulang tampilan', style: button, onClick: () => setView(null), children: '\u2302' }),
+    ] }),
+    ...(setMapStatic ? [jsx('button', { key: 'gmap', type: 'button', style: { ...button, marginTop: 6 }, onClick: () => setMapStatic(false), children: 'Peta Google' })] : []),
+    jsxs('div', { key: 'attr', style: { ...muted, marginTop: 4 }, children: ['Seret untuk menggeser; roda atau tombol +/\u2212 untuk zoom. © ', jsx('a', { key: 'osm', href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noreferrer', children: 'OpenStreetMap contributors' })] }),
+  ] })
 }
 
 // Google Maps keyless embed (legacy output=embed endpoint: no key, no billing, but undocumented by Google, so it
 // can change without notice). One iframe per place. The URL is built here from validated numbers only; the model
-// never supplies a URL. The static OSM grid stays available through the "Peta statis" button as the fallback.
+// never supplies a URL. The interactive OSM MapView stays available through the "Peta statis" button as the fallback.
 const MAP_EMBED_ZOOM = 15
 function mapCoord(n) { return Number(n.toFixed(6)) }
 function googleEmbedUrl(pl) { return `https://www.google.com/maps?q=${mapCoord(pl.lat)},${mapCoord(pl.lon)}&z=${MAP_EMBED_ZOOM}&output=embed` }
@@ -329,7 +398,7 @@ function googleOpenUrl(pl) { return `https://www.google.com/maps/search/?api=1&q
 
 function renderMap(p) {
   const { model, muted, button, mapStatic, setMapStatic } = p
-  if (mapStatic) return renderStaticMap(p)
+  if (mapStatic) return [jsx(MapView, { key: 'static-map', model, muted, button, setMapStatic })]
   return [jsxs('div', { key: 'gmaps', style: { marginTop: 8, display: 'grid', gap: 10 }, children: [
     ...model.places.map((pl, i) => jsxs('div', { key: 'place' + i, children: [
       jsx('div', { key: 'name', style: { fontWeight: 600, marginBottom: 4 }, children: pl.note ? pl.name + ' - ' + pl.note : pl.name }),
