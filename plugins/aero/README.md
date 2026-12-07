@@ -2,7 +2,7 @@
 
 Twelve native visual and interactive `ui` kinds plus bounded product/place photo cards in the Hermes Desktop/WebApp transcript. The
 bundled Aero skill teaches the assistant to choose a card from ordinary requests;
-the user does not need to type directive syntax. No iframe. The original `ui` path needs no core patch; the photo verification harness used a separate focus-retry core delta, so unpatched-host focus compatibility is not claimed.
+the user does not need to type directive syntax. No iframe except the map card's keyless Google Maps embed, which is its default view (one per place, with an interactive OSM fallback behind the "Peta statis" button). The original `ui` path needs no core patch; the photo verification harness used a separate focus-retry core delta, so unpatched-host focus compatibility is not claimed.
 
 ## Install, without changing a running profile automatically
 
@@ -61,7 +61,7 @@ field values at 160. The host parser caps the body at 2048. Full action messages
 over 240 characters are refused visibly, never silently truncated. Composer
 acceptance is not proof that a model completed the requested action. Local
 wizard toggles are not proof that the underlying work happened. The original `ui` kinds have no direct
-network access, secrets, arbitrary JS or general UI tree language. The separate photo directives load external HTTPS media as described below. The map kind requests 9 OpenStreetMap tiles; see `network_note` in `docs/directive-contract.json`. New data-rich kinds
+network access, secrets, arbitrary JS or general UI tree language. The separate photo directives load external HTTPS media as described below. Map card: the default view embeds one keyless Google Maps iframe per place, so place coordinates and the viewer IP go to Google when the card renders (the legacy `output=embed` endpoint is undocumented and may change); each place has a "Buka di Google Maps" link, and the "Peta statis" toggle switches to an interactive OpenStreetMap pan/zoom view with 9 renderer-built tiles and no Google request. See `network_note` in `docs/directive-contract.json` and the map contract in `docs/USAGE.md`. New data-rich kinds
 normalize into a validated typed record before rendering; actions still use
 the existing short text composer bridge, not a typed host event API.
 

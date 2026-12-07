@@ -198,16 +198,43 @@ test('table kind renders a headered data table locally with bounded data', async
   }
 })
 
-test('map kind renders renderer-built static OSM tiles with labeled pins', async () => {
+test('map kind embeds one keyless Google Maps iframe per place with an open link', async () => {
   sdk.calls.length = 0
   const card = await mounted({ kind: 'map', title: 'Tempat', places: 'Monas;-6.1754;106.8272;Ikon|Kota Tua;-6.1352;106.8133' })
+  const frames = [...card.node.querySelectorAll('iframe')]
+  assert.equal(frames.length, 2)
+  assert.deepEqual(frames.map(f => f.getAttribute('src')), [
+    'https://www.google.com/maps?q=-6.1754,106.8272&z=15&output=embed',
+    'https://www.google.com/maps?q=-6.1352,106.8133&z=15&output=embed',
+  ])
+  assert.ok(frames.every(f => f.getAttribute('referrerpolicy') === 'no-referrer' && f.getAttribute('sandbox') && f.getAttribute('title')))
+  assert.ok(!frames.some(f => /key=/.test(f.getAttribute('src'))))
+  const links = [...card.node.querySelectorAll('a')].filter(x => x.textContent === 'Buka di Google Maps')
+  assert.deepEqual(links.map(x => x.getAttribute('href')), [
+    'https://www.google.com/maps/search/?api=1&query=-6.1754,106.8272',
+    'https://www.google.com/maps/search/?api=1&query=-6.1352,106.8133',
+  ])
+  assert.equal(card.node.querySelectorAll('img').length, 0)
+  // The interactive OSM pan/zoom map is the fallback behind a button, and the button goes back.
+  await click(card.node, 'Peta statis')
+  assert.equal(card.node.querySelectorAll('iframe').length, 0)
+  assert.equal(card.node.querySelectorAll('img').length, 9)
+  await click(card.node, 'Peta Google')
+  assert.equal(card.node.querySelectorAll('iframe').length, 2)
+  await card.close()
+})
+
+test('map kind renders renderer-built interactive OSM tiles with labeled pins', async () => {
+  sdk.calls.length = 0
+  const card = await mounted({ kind: 'map', title: 'Tempat', places: 'Monas;-6.1754;106.8272;Ikon|Kota Tua;-6.1352;106.8133' })
+  await click(card.node, 'Peta statis')
   const imgs = [...card.node.querySelectorAll('img')]
   assert.equal(imgs.length, 9)
   assert.ok(imgs.every(i => i.src.startsWith('https://tile.openstreetmap.org/')), imgs.map(i => i.src).join(','))
   assert.ok(card.node.textContent.includes('Monas'))
   assert.ok(card.node.textContent.includes('Kota Tua'))
   assert.ok(card.node.textContent.includes('OpenStreetMap contributors'))
-  assert.ok(card.node.textContent.includes('Peta statis'))
+  assert.ok(card.node.textContent.includes('Seret untuk menggeser'))
   assert.equal(sdk.calls.length, 0)
   await card.close()
   for (const attrs of [
@@ -479,17 +506,204 @@ test('duplicate wizard step labels restore the step the user completed', async (
 test('map frames every pin inside the tile grid and across the antimeridian', async () => {
   const pinsOf = node => [...node.querySelectorAll('div[style*="translate(-50%"]')].map(d => [parseFloat(d.style.left), parseFloat(d.style.top)])
   const wide = await mounted({ kind: 'map', title: 'M', places: 'Jakarta;-6.2;106.8|Surabaya;-7.25;112.7' })
+  await click(wide.node, 'Peta statis')
   const pins = pinsOf(wide.node)
   assert.equal(pins.length, 2)
   assert.ok(pins.every(([l, t]) => l > 2 && l < 98 && t > 6 && t < 94), JSON.stringify(pins))
   await wide.close()
   const dl = await mounted({ kind: 'map', title: 'M', places: 'Timur;-17;179.5|Barat;-17;-179.5' })
+  await click(dl.node, 'Peta statis')
   const tiles = [...dl.node.querySelectorAll('img')].map(i => i.src.match(/\/(\d+)\/(\d+)\/(\d+)\.png$/).slice(1).map(Number))
   const z = tiles[0][0], xs = new Set(tiles.map(x => x[1]))
   assert.ok(xs.has(0) && xs.has(2 ** z - 1), `z=${z} xs=${[...xs]}`)
   const dpins = pinsOf(dl.node)
   assert.ok(dpins.every(([l, t]) => l > 2 && l < 98 && t > 6 && t < 94), JSON.stringify(dpins))
   await dl.close()
+})
+
+const mapPinsOf = node => [...node.querySelectorAll('div[style*="translate(-50%"]')].map(d => [parseFloat(d.style.left), parseFloat(d.style.top)])
+const mapZoomsOf = node => [...node.querySelectorAll('img')].map(i => Number(i.src.match(/\/(\d+)\/(\d+)\/(\d+)\.png$/)?.[1]))
+const mapSrcsOf = node => [...node.querySelectorAll('img')].map(i => i.src)
+// Grid = first ancestor of a tile that also contains a pin (a fractional-offset tile layer sits between them).
+const mapGridOf = node => { let el = node.querySelector('img')?.parentElement; while (el && !el.querySelector('div[style*="translate(-50%"]')) el = el.parentElement; return el }
+const stubMapRect = grid => { grid.getBoundingClientRect = () => ({ width: 300, height: 300, top: 0, left: 0, right: 300, bottom: 300, x: 0, y: 0, toJSON: () => ({}) }) }
+const pointerAt = (type, id, x, y) => { const e = new window.MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y }); try { Object.defineProperty(e, 'pointerId', { value: id }) } catch { e.pointerId = id } return e }
+const mapMercY = (lat, scale) => { const r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * scale }
+// The tile visually under the first pin must be that pin's own tile: derive its row/col from the pin's
+// viewport position plus the tile layer's fractional offset, then compare against the rendered src.
+function assertPinOnMatchingTile(node, lon, lat) {
+  const imgs = [...node.querySelectorAll('img')], layer = imgs[0].parentElement
+  const tyOf = i => Number(i.src.match(/\/(\d+)\/(\d+)\/(\d+)\.png$/)?.[3])
+  const rowBreak = imgs.findIndex(i => tyOf(i) !== tyOf(imgs[0])), cols = rowBreak > 0 ? rowBreak : 3
+  const offX = -(parseFloat(layer.style.left) || 0) / 100 * 3, offY = -(parseFloat(layer.style.top) || 0) / 100 * 3
+  const [l, t] = mapPinsOf(node)[0]
+  const col = Math.floor(l / 100 * 3 + offX + 1e-9), row = Math.floor(t / 100 * 3 + offY + 1e-9)
+  const tile = imgs[row * cols + col]
+  assert.ok(tile, `no rendered tile at row ${row} col ${col} (cols ${cols}, ${imgs.length} tiles, offsets ${offX},${offY})`)
+  const m = tile.src.match(/\/(\d+)\/(\d+)\/(\d+)\.png$/), z = Number(m[1]), sc = 2 ** z
+  const expTx = ((Math.floor((lon + 180) / 360 * sc) % sc) + sc) % sc
+  const expTy = Math.min(Math.max(Math.floor(mapMercY(lat, sc)), 0), sc - 1)
+  assert.deepEqual([Number(m[2]), Number(m[3])], [expTx, expTy], `pin tile mismatch at z=${z} row=${row} col=${col} pin=(${l},${t})`)
+}
+
+test('map drag pans: pointer drag moves pin and tiles', async () => {
+  const card = await mounted({ kind: 'map', title: 'M', places: 'Monas;-6.1754;106.8272' })
+  await click(card.node, 'Peta statis')
+  const grid = mapGridOf(card.node)
+  assert.ok(grid, 'missing map grid')
+  grid.getBoundingClientRect = () => ({ width: 300, height: 300, top: 0, left: 0, right: 300, bottom: 300, x: 0, y: 0, toJSON: () => ({}) })
+  const before = mapPinsOf(card.node)[0]
+  const srcsBefore = mapSrcsOf(card.node)
+  await act(async () => grid.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, clientX: 150, clientY: 150 })))
+  await act(async () => grid.dispatchEvent(new window.MouseEvent('pointermove', { bubbles: true, clientX: 300, clientY: 150 })))
+  await act(async () => grid.dispatchEvent(new window.MouseEvent('pointerup', { bubbles: true, clientX: 300, clientY: 150 })))
+  const after = mapPinsOf(card.node)[0]
+  // Drag right 150px over a 300px / 3-tile viewport: origin falls 1.5 tiles, pin moves right ~50pp.
+  assert.ok(after[0] > before[0] + 40 && after[0] < before[0] + 60, `pin left ${before[0]} -> ${after[0]}`)
+  assert.notDeepEqual(mapSrcsOf(card.node), srcsBefore)
+  await card.close()
+})
+
+test('map zoom buttons clamp to 0..18', async () => {
+  const card = await mounted({ kind: 'map', title: 'M', places: 'Monas;-6.1754;106.8272' })
+  await click(card.node, 'Peta statis')
+  const wheelZoom = Math.max(...mapZoomsOf(card.node))
+  const grid = mapGridOf(card.node)
+  await act(async () => grid.dispatchEvent(new window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -100 })))
+  assert.equal(Math.max(...mapZoomsOf(card.node)), wheelZoom + 1)
+  for (let i = 0; i < 25; i++) await click(card.node, '+')
+  const zoomsIn = mapZoomsOf(card.node)
+  assert.ok(zoomsIn.length && Math.max(...zoomsIn) === 18, `zooms ${zoomsIn}`)
+  for (let i = 0; i < 25; i++) await click(card.node, '\u2212')
+  const zoomsOut = mapZoomsOf(card.node)
+  assert.ok(zoomsOut.length && Math.max(...zoomsOut) === 0, `zooms ${zoomsOut}`)
+  await card.close()
+})
+
+test('map pins spread wider on zoom-in', async () => {
+  const card = await mounted({ kind: 'map', title: 'M', places: 'Jakarta;-6.2;106.8|Surabaya;-7.25;112.7' })
+  await click(card.node, 'Peta statis')
+  const spread = () => { const p = mapPinsOf(card.node); return Math.abs(p[0][0] - p[1][0]) }
+  const before = spread()
+  await click(card.node, '+')
+  assert.ok(spread() > before * 1.5, `spread ${before} -> ${spread()}`)
+  await card.close()
+})
+
+test('map home button and identity change reset view to initial fit', async () => {
+  const card = await mounted({ kind: 'map', title: 'M', places: 'Jakarta;-6.2;106.8|Surabaya;-7.25;112.7' })
+  await click(card.node, 'Peta statis')
+  const initialSrcs = mapSrcsOf(card.node)
+  const initialPins = mapPinsOf(card.node)
+  await click(card.node, '+')
+  await click(card.node, '\u2302')
+  assert.deepEqual(mapSrcsOf(card.node), initialSrcs)
+  assert.deepEqual(mapPinsOf(card.node), initialPins)
+  await click(card.node, '+')
+  await card.update({ sessionId: 'other' })
+  await click(card.node, 'Peta statis')
+  assert.deepEqual(mapSrcsOf(card.node), initialSrcs)
+  assert.deepEqual(mapPinsOf(card.node), initialPins)
+  await card.close()
+})
+
+test('map fractional pan keeps the pin on its own tile', async () => {
+  const card = await mounted({ kind: 'map', title: 'M', places: 'Monas;-6.1754;106.8272' })
+  await click(card.node, 'Peta statis')
+  const grid = mapGridOf(card.node); stubMapRect(grid)
+  const before = mapPinsOf(card.node)[0]
+  await act(async () => grid.dispatchEvent(pointerAt('pointerdown', 1, 150, 150)))
+  await act(async () => grid.dispatchEvent(pointerAt('pointermove', 1, 160, 150)))
+  await act(async () => grid.dispatchEvent(pointerAt('pointerup', 1, 160, 150)))
+  const after = mapPinsOf(card.node)[0]
+  // 10px on a 300px / 3-tile viewport is a tenth of a tile: origin fraction is .9, pin moves ~3.3pp.
+  assert.ok(Math.abs(after[0] - before[0] - 10 / 3) < 1, `pin left ${before[0]} -> ${after[0]}`)
+  assertPinOnMatchingTile(card.node, 106.8272, -6.1754)
+  assert.equal(card.node.querySelectorAll('img').length, 12, 'fractional pan renders an extra tile column')
+  await card.close()
+})
+
+test('map zoom-in keeps the pin on its own tile', async () => {
+  const card = await mounted({ kind: 'map', title: 'M', places: 'Monas;-6.1754;106.8272' })
+  await click(card.node, 'Peta statis')
+  await click(card.node, '+')
+  assertPinOnMatchingTile(card.node, 106.8272, -6.1754)
+  await card.close()
+})
+
+test('map at zoom 2 does not teleport pins on zoom-out or pan', async () => {
+  // 90 degrees apart auto-fits zoom 2; zooming out wraps the origin by a whole world in the old code.
+  const card = await mounted({ kind: 'map', title: 'M', places: 'A;0;0|B;0;90' })
+  await click(card.node, 'Peta statis')
+  const grid = mapGridOf(card.node); stubMapRect(grid)
+  const before = mapPinsOf(card.node)
+  await click(card.node, '\u2212')
+  const zoomed = mapPinsOf(card.node)
+  // Zoom around the viewport centre: each pin's offset from centre halves, nothing else may move.
+  // (Top is excluded: oy clamps at low zoom, so it does not centre-scale; the pan below keeps it fixed.)
+  zoomed.forEach(([l], i) => {
+    assert.ok(Math.abs(l - (50 + (before[i][0] - 50) / 2)) < 1, `pin ${i} left ${before[i][0]} -> ${l}`)
+  })
+  await act(async () => grid.dispatchEvent(pointerAt('pointerdown', 1, 150, 150)))
+  await act(async () => grid.dispatchEvent(pointerAt('pointermove', 1, 180, 150)))
+  await act(async () => grid.dispatchEvent(pointerAt('pointerup', 1, 180, 150)))
+  const after = mapPinsOf(card.node)
+  after.forEach(([l, t], i) => {
+    assert.ok(Math.abs(l - zoomed[i][0] - 10) < 1, `pin ${i} left after pan ${zoomed[i][0]} -> ${l}`)
+    assert.ok(Math.abs(t - zoomed[i][1]) < 1, `pin ${i} top after pan ${zoomed[i][1]} -> ${t}`)
+  })
+  await card.close()
+})
+
+test('map wheel accumulates deltaY and does not trap page scroll at the zoom clamp', async () => {
+  const card = await mounted({ kind: 'map', title: 'M', places: 'Monas;-6.1754;106.8272' })
+  await click(card.node, 'Peta statis')
+  const grid = mapGridOf(card.node)
+  const z0 = Math.max(...mapZoomsOf(card.node))
+  const small = new window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -20 })
+  await act(async () => grid.dispatchEvent(small))
+  assert.equal(small.defaultPrevented, false, 'sub-threshold wheel must not preventDefault')
+  assert.equal(Math.max(...mapZoomsOf(card.node)), z0)
+  const step = new window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -40 })
+  await act(async () => grid.dispatchEvent(step))
+  assert.equal(step.defaultPrevented, true, 'wheel that steps zoom must preventDefault')
+  assert.equal(Math.max(...mapZoomsOf(card.node)), z0 + 1)
+  await card.close()
+  const clamped = await mounted({ kind: 'map', title: 'M', places: 'Monas;-6.1754;106.8272' })
+  await click(clamped.node, 'Peta statis')
+  const grid2 = mapGridOf(clamped.node)
+  for (let i = 0; i < 25; i++) await click(clamped.node, '+')
+  assert.equal(Math.max(...mapZoomsOf(clamped.node)), 18)
+  const up = new window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -100 })
+  await act(async () => grid2.dispatchEvent(up))
+  assert.equal(up.defaultPrevented, false, 'wheel up at zoom 18 must allow page scroll')
+  assert.equal(Math.max(...mapZoomsOf(clamped.node)), 18)
+  const down = new window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 100 })
+  await act(async () => grid2.dispatchEvent(down))
+  assert.equal(down.defaultPrevented, true, 'wheel down at zoom 18 must still zoom out')
+  assert.equal(Math.max(...mapZoomsOf(clamped.node)), 17)
+  await clamped.close()
+})
+
+test('map drag tracks only the active pointer', async () => {
+  const card = await mounted({ kind: 'map', title: 'M', places: 'Monas;-6.1754;106.8272' })
+  await click(card.node, 'Peta statis')
+  const grid = mapGridOf(card.node); stubMapRect(grid)
+  const before = mapPinsOf(card.node)[0]
+  const near = (pin, expected, label) => assert.ok(Math.abs(pin[0] - expected) < 2, `${label}: pin left ${before[0]} -> ${pin[0]}, expected ~${expected}`)
+  await act(async () => grid.dispatchEvent(pointerAt('pointerdown', 7, 150, 150)))
+  await act(async () => grid.dispatchEvent(pointerAt('pointerdown', 9, 150, 150)))
+  await act(async () => grid.dispatchEvent(pointerAt('pointermove', 9, 300, 150)))
+  near(mapPinsOf(card.node)[0], before[0], 'second pointer move must not pan')
+  await act(async () => grid.dispatchEvent(pointerAt('pointermove', 7, 300, 150)))
+  near(mapPinsOf(card.node)[0], before[0] + 50, 'active pointer move pans')
+  await act(async () => grid.dispatchEvent(pointerAt('pointerup', 9, 300, 150)))
+  await act(async () => grid.dispatchEvent(pointerAt('pointermove', 7, 150, 150)))
+  near(mapPinsOf(card.node)[0], before[0], 'second pointer up must not end the drag')
+  await act(async () => grid.dispatchEvent(pointerAt('pointerup', 7, 150, 150)))
+  await act(async () => grid.dispatchEvent(pointerAt('pointermove', 7, 300, 150)))
+  near(mapPinsOf(card.node)[0], before[0], 'move after release must not pan')
+  await card.close()
 })
 
 test('stale close event does not clear a reopened viewer; a session change during open closes it', async () => {

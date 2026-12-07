@@ -12,6 +12,20 @@ Choice controls keep selections local until explicit submit. Flow/chart controls
 are local exploration. Only wizard completion persists per owning chat/card;
 other state is temporary. Marking a checklist step is not evidence of execution.
 
+## Map cards
+
+A `map` card takes 1-5 places (`places="name;lat;lon;note|..."`; the model
+never supplies a map URL). Its **default** view embeds one keyless Google
+Maps iframe per place (legacy `output=embed` endpoint: no API key, but
+undocumented by Google, so it may change without notice). Rendering the card
+therefore sends each place's coordinates — and the viewer's IP address — to
+Google; `no-referrer` does not hide the coordinates in the embed URL. Each
+place also shows a "Buka di Google Maps" link to open it on Google Maps
+directly. The "Peta statis" button toggles to the fallback: an interactive
+OpenStreetMap pan/zoom view (drag or wheel/buttons, labeled pins,
+renderer-built tiles, no Google request). If an embed does not appear, the
+card note points to that link and the "Peta statis" fallback.
+
 See the [catalog and installation](../README.md),
 [model authoring guidance](../skills/aero/SKILL.md),
 [design and sources](DESIGN.md) and [verification limits](VERIFICATION.md).
