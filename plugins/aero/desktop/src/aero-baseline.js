@@ -131,12 +131,13 @@ function items(value, max) {
 }
 
 // Double-click heuristic, not an in-flight lock: the host composer.submit is synchronous (true = accepted) and exposes no
-// pending state. An identical prompt from the same owner within this window of an ACCEPTED send is treated as one click.
+// pending state. An identical prompt from the same owner AND the same card (cardKey) within this window of an ACCEPTED
+// send is treated as one click. A second card with the same prompt is a different answer and always reaches the host.
 // Rejected or thrown submits are never recorded, so a retry after a rejection always reaches the host.
 const recentSends = new Map()
 const DUPLICATE_WINDOW_MS = 2000
 
-function send(sessionId, prompt, setError) {
+function send(sessionId, prompt, setError, cardKey = '') {
   if (typeof sessionId !== 'string' || !sessionId.trim()) {
     setError('Chat pemilik kartu tidak tersedia. Tidak ada pesan dikirim.')
     return
@@ -145,8 +146,12 @@ function send(sessionId, prompt, setError) {
     setError('Pesan melebihi 240 karakter. Pendekkan isian; tidak ada pesan dikirim.')
     return
   }
-  const last = recentSends.get(sessionId)
-  if (last && last.prompt === prompt && Date.now() - last.at < DUPLICATE_WINDOW_MS) return
+  const dedupeKey = `${sessionId}\u0000${cardKey}`
+  const last = recentSends.get(dedupeKey)
+  if (last && last.prompt === prompt && Date.now() - last.at < DUPLICATE_WINDOW_MS) {
+    setError('')
+    return true
+  }
   try {
     const accepted = host?.composer?.submit?.(sessionId, prompt)
     if (accepted !== true) {
@@ -157,9 +162,10 @@ function send(sessionId, prompt, setError) {
     setError('Composer tidak menerima permintaan ini.')
     return
   }
-  recentSends.set(sessionId, { prompt, at: Date.now() })
+  recentSends.set(dedupeKey, { prompt, at: Date.now() })
   setError('')
   try { haptic('tap') } catch { /* Optional feedback cannot undo an accepted send. */ }
+  return true
 }
 
 const SECRET_FIELD = /pass(word|code|phrase)|kata\s*sandi|\bsandi\b|\bpin\b|\botp\b|\bcvv\b|\bcvc\b|token|secret|api[\s_-]*key|kunci\s*(api|rahasia|pribadi)|private[\s_-]*key|seed|recovery/i
@@ -183,8 +189,12 @@ function restoreDone(storage, storageKey, rows) {
 }
 
 function renderChoice(p) {
-  const { model, owner, title, button, line, muted, choiceName, selection, setSelection, note, setNote, setError } = p
+  const { model, owner, title, button, line, muted, choiceName, selection, setSelection, note, setNote, setError, sentSig, setSentSig } = p
   const children = []
+  const labelsNow = model.options.filter((_, i) => selection.includes(i))
+  const promptNow = `Jawaban: ${title} - ${labelsNow.join('; ')}${note.trim() ? '; Catatan: ' + note.trim() : ''}`
+  const alreadySent = sentSig === promptNow
+  const canChange = Boolean(sentSig) && !alreadySent && selection.length > 0
     children.push(jsxs('fieldset', {
       className: 'aero-choice', key: 'choices', style: { border: 0, margin: '10px 0', padding: 0, minWidth: 0 },
       children: [
@@ -204,13 +214,13 @@ function renderChoice(p) {
         onChange: e => setNote(e.target.value.slice(0, 80)),
         style: { display: 'block', width: '100%', boxSizing: 'border-box', minHeight: 40, marginTop: 4, padding: 8, color: 'inherit', background: 'transparent', border: '1px solid var(--ui-stroke-secondary, var(--border))', borderRadius: 6 } }),
     ] }))
-    children.push(jsx('button', { key: 'answer', type: 'button', disabled: !owner || selection.length === 0,
-      style: { ...button, marginTop: 10, opacity: !owner || selection.length === 0 ? 0.5 : 1 },
+    children.push(jsx('button', { key: 'answer', type: 'button', disabled: !owner || selection.length === 0 || alreadySent,
+      style: { ...button, marginTop: 10, opacity: !owner || selection.length === 0 || alreadySent ? 0.5 : 1 },
       onClick: () => {
-        if (!selection.length) return
-        const labels = model.options.filter((_, i) => selection.includes(i))
-        send(owner, `Jawaban: ${title} - ${labels.join('; ')}${note.trim() ? '; Catatan: ' + note.trim() : ''}`, setError)
-      }, children: 'Kirim jawaban' }))
+        if (!selection.length || alreadySent) return
+        if (send(owner, promptNow, setError, choiceName) === true) setSentSig(promptNow)
+      }, children: alreadySent ? 'Terkirim \u2713' : canChange ? 'Kirim pilihan baru' : 'Kirim jawaban' }))
+    if (alreadySent) children.push(jsx('div', { key: 'sent-hint', role: 'status', style: { ...muted, marginTop: 6 }, children: 'Ubah pilihan atau catatan untuk mengirim jawaban baru.' }))
 
   return children
 }
@@ -432,6 +442,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
   const choiceName = useId()
   const [selection, setSelection] = useState([])
   const [note, setNote] = useState('')
+  const [sentSig, setSentSig] = useState('')
   const [stage, setStage] = useState(0)
   const [table, setTable] = useState(false)
   const [mapStatic, setMapStatic] = useState(false)
@@ -553,7 +564,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
                   jsx('button', {
                     type: 'button',
                     style: button,
-                    onClick: () => send(owner, `Bantu: ${title} - ${row}`, setError),
+                    onClick: () => send(owner, `Bantu: ${title} - ${row}`, setError, cardId),
                     children: 'Bantu',
                   }),
                   jsx('button', {
@@ -664,7 +675,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
           send(
             owner,
             `${title}: ${fields.map((field, index) => `${field}=${values[index] || ''}`).join('; ')}`,
-            setError
+            setError, cardId
           ),
         children: submit,
       })
@@ -685,7 +696,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
     )
   }
 
-  const learningProps = { model, owner, title, button, line, muted, choiceName, selection, setSelection, note, setNote, setError, stage, setStage, table, setTable, mapStatic, setMapStatic }
+  const learningProps = { model, owner, title, button, line, muted, choiceName, selection, setSelection, note, setNote, setError, sentSig, setSentSig, stage, setStage, table, setTable, mapStatic, setMapStatic }
   if (kind === 'choice') children.push(...renderChoice(learningProps))
   else if (kind === 'flow') children.push(...renderFlow(learningProps))
   else if (kind === 'chart') children.push(...renderChart(learningProps))

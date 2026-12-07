@@ -55,7 +55,14 @@ def build_status_directive(title: str) -> str:
             + title + '" items="Load:ok|Register:ok"}')
 
 
-async def smoke(title: str, timeout: float) -> dict:
+def build_map_directive(title: str) -> str:
+    # Same title validation as the status directive; the returned string is intentionally unused.
+    build_status_directive(title)
+    return ('::ui{version="1" id="e2e-live-map" kind="map" title="' + title
+            + '" places="Monas;-6.1754;106.8272;Landmark|Kota Tua;-6.1352;106.8133;Old town"}')
+
+
+async def smoke(title: str, timeout: float, kind: str = "status") -> dict:
     import websockets
     with urllib.request.urlopen(VERSION_URL, timeout=5) as response:
         endpoint = json.load(response)["webSocketDebuggerUrl"]
@@ -91,7 +98,8 @@ async def smoke(title: str, timeout: float) -> dict:
             if not ready:
                 return {"ok": False, "reason": "composer not found"}
 
-            directive = build_status_directive(title)
+            directive = build_map_directive(title) if kind == "map" else build_status_directive(title)
+            marks = ("Monas", "Kota Tua") if kind == "map" else ("Load", "Register")
             await page.send("Input.insertText", {"text": "Balas persis satu baris: " + directive})
             await page.send(
                 "Input.dispatchKeyEvent",
@@ -103,15 +111,19 @@ async def smoke(title: str, timeout: float) -> dict:
                 await asyncio.sleep(3)
                 observed = await page.eval(
                     "(()=>{const t=document.body.innerText||'';"
-                    f"const needle={json.dumps(title)};"
+                    f"const needle={json.dumps(title)};const marks={json.dumps(list(marks))};"
                     "const hits=[...t.matchAll(new RegExp(needle.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\$&'),'g'))].map(m=>m.index);"
                     "if(hits.length<2)return JSON.stringify({hits:hits.length});"
                     "const seg=t.slice(hits[1]);"
-                    "return JSON.stringify({hits:hits.length,load:seg.includes('Load'),"
-                    "register:seg.includes('Register'),raw:seg.includes('::ui{')})})()"
+                    "return JSON.stringify({hits:hits.length,load:seg.includes(marks[0]),"
+                    "register:seg.includes(marks[1]),raw:seg.includes('::ui{'),"
+                    "tiles:document.querySelectorAll('img[src*=\"tile.openstreetmap.org\"]').length})})()"
                 )
                 state = json.loads(observed)
                 if state.get("hits", 0) >= 2:
+                    # A map must also render real tile images, so plain prose naming both places cannot pass.
+                    if kind == "map" and not state.get("tiles"):
+                        continue
                     if state.get("load") and state.get("register") and not state.get("raw"):
                         return {"ok": True, "title": title, "observed": state}
             tail = await page.eval("(()=>(document.body.innerText||'').slice(-800))()")
@@ -124,8 +136,9 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--title", default="E2E live")
     parser.add_argument("--timeout", type=float, default=120)
+    parser.add_argument("--kind", choices=["status", "map"], default="status")
     args = parser.parse_args()
-    result = asyncio.run(smoke(args.title, args.timeout))
+    result = asyncio.run(smoke(args.title, args.timeout, args.kind))
     print(json.dumps(result, sort_keys=True))
     return 0 if result.get("ok") else 1
 
