@@ -167,6 +167,6 @@
   "values_are_untrusted": true,
   "secrets_allowed": false,
   "network_allowed": false,
-  "network_note": "network_allowed=false means directive data cannot supply URLs or request network access. The renderer itself makes two bounded kinds of request: the map kind builds 9 OpenStreetMap tile URLs (tile.openstreetmap.org, no model-supplied URL), and visualcard/visualcards load a model-supplied https image URL only after the viewer clicks the load button, and only after safeCardUrl validation (text-level rejection of IP literals, private and wildcard-DNS hostnames; DNS resolution is not checked, so the click-to-load step is what keeps an untrusted host from seeing the viewer by default).",
+  "network_note": "network_allowed=false means directive data cannot supply URLs or request network access. The renderer itself makes two bounded kinds of request: the map kind embeds one keyless Google Maps iframe per place (https://www.google.com/maps?q=lat,lng&output=embed, numbers only) and, on request, builds 9 OpenStreetMap tile URLs (tile.openstreetmap.org, no model-supplied URL), and visualcard/visualcards load a model-supplied https image URL only after the viewer clicks the load button, and only after safeCardUrl validation (text-level rejection of IP literals, private and wildcard-DNS hostnames; DNS resolution is not checked, so the click-to-load step is what keeps an untrusted host from seeing the viewer by default).",
   "fallback": "Concise text; preview only when a separate verified HTML artifact is needed."
 }

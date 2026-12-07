@@ -2,7 +2,7 @@
 
 Twelve native visual and interactive `ui` kinds plus bounded product/place photo cards in the Hermes Desktop/WebApp transcript. The
 bundled Aero skill teaches the assistant to choose a card from ordinary requests;
-the user does not need to type directive syntax. No iframe. The original `ui` path needs no core patch; the photo verification harness used a separate focus-retry core delta, so unpatched-host focus compatibility is not claimed.
+the user does not need to type directive syntax. No iframe except the map card's keyless Google Maps embed (one per place, with a static OSM fallback). The original `ui` path needs no core patch; the photo verification harness used a separate focus-retry core delta, so unpatched-host focus compatibility is not claimed.
 
 ## Install, without changing a running profile automatically
 

@@ -270,8 +270,8 @@ function renderTable(p) {
   ] }) })]
 }
 
-function renderMap(p) {
-  const { model, muted } = p
+function renderStaticMap(p) {
+  const { model, muted, button, setMapStatic } = p
   // Unwrap longitudes around the first place so a set that crosses the antimeridian stays contiguous.
   const lon0 = model.places[0].lon
   const places = model.places.map(x => ({ ...x, ulon: lon0 + ((((x.lon - lon0 + 540) % 360) + 360) % 360 - 180) }))
@@ -314,7 +314,34 @@ function renderMap(p) {
         jsxs('div', { key: 'lbl', style: { ...muted, marginTop: 2, padding: '1px 4px', background: 'rgba(255,255,255,0.85)', borderRadius: 4, display: 'inline-block', color: '#000' }, children: pl.note ? pl.name + ' - ' + pl.note : pl.name }),
       ] })),
     ] }),
+    jsx('button', { key: 'gmap', type: 'button', style: { ...button, marginTop: 6 }, onClick: () => setMapStatic(false), children: 'Peta Google' }),
     jsxs('div', { key: 'attr', style: { ...muted, marginTop: 4 }, children: ['Peta statis - bukan peta interaktif. © ', jsx('a', { key: 'osm', href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noreferrer', children: 'OpenStreetMap contributors' })] }),
+  ] })]
+}
+
+// Google Maps keyless embed (legacy output=embed endpoint: no key, no billing, but undocumented by Google, so it
+// can change without notice). One iframe per place. The URL is built here from validated numbers only; the model
+// never supplies a URL. The static OSM grid stays available through the "Peta statis" button as the fallback.
+const MAP_EMBED_ZOOM = 15
+function mapCoord(n) { return Number(n.toFixed(6)) }
+function googleEmbedUrl(pl) { return `https://www.google.com/maps?q=${mapCoord(pl.lat)},${mapCoord(pl.lon)}&z=${MAP_EMBED_ZOOM}&output=embed` }
+function googleOpenUrl(pl) { return `https://www.google.com/maps/search/?api=1&query=${mapCoord(pl.lat)},${mapCoord(pl.lon)}` }
+
+function renderMap(p) {
+  const { model, muted, button, mapStatic, setMapStatic } = p
+  if (mapStatic) return renderStaticMap(p)
+  return [jsxs('div', { key: 'gmaps', style: { marginTop: 8, display: 'grid', gap: 10 }, children: [
+    ...model.places.map((pl, i) => jsxs('div', { key: 'place' + i, children: [
+      jsx('div', { key: 'name', style: { fontWeight: 600, marginBottom: 4 }, children: pl.note ? pl.name + ' - ' + pl.note : pl.name }),
+      jsx('iframe', {
+        key: 'frame', title: 'Google Maps: ' + pl.name, src: googleEmbedUrl(pl), loading: 'lazy', referrerPolicy: 'no-referrer',
+        sandbox: 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox',
+        style: { width: '100%', height: 220, border: 0, borderRadius: 8, display: 'block' },
+      }),
+      jsx('a', { key: 'open', href: googleOpenUrl(pl), target: '_blank', rel: 'noreferrer noopener', style: { ...muted, display: 'inline-block', marginTop: 4 }, children: 'Buka di Google Maps' }),
+    ] })),
+    jsx('div', { key: 'tools', children: jsx('button', { type: 'button', style: button, onClick: () => setMapStatic(true), children: 'Peta statis' }) }),
+    jsx('div', { key: 'note', style: muted, children: 'Peta Google disematkan; kalau tidak tampil, pakai tautan atau Peta statis.' }),
   ] })]
 }
 
@@ -336,6 +363,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
   const [note, setNote] = useState('')
   const [stage, setStage] = useState(0)
   const [table, setTable] = useState(false)
+  const [mapStatic, setMapStatic] = useState(false)
   const model = normalize(attrs)
 
   useEffect(() => {
@@ -586,7 +614,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
     )
   }
 
-  const learningProps = { model, owner, title, button, line, muted, choiceName, selection, setSelection, note, setNote, setError, stage, setStage, table, setTable }
+  const learningProps = { model, owner, title, button, line, muted, choiceName, selection, setSelection, note, setNote, setError, stage, setStage, table, setTable, mapStatic, setMapStatic }
   if (kind === 'choice') children.push(...renderChoice(learningProps))
   else if (kind === 'flow') children.push(...renderFlow(learningProps))
   else if (kind === 'chart') children.push(...renderChart(learningProps))

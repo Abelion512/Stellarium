@@ -198,9 +198,36 @@ test('table kind renders a headered data table locally with bounded data', async
   }
 })
 
+test('map kind embeds one keyless Google Maps iframe per place with an open link', async () => {
+  sdk.calls.length = 0
+  const card = await mounted({ kind: 'map', title: 'Tempat', places: 'Monas;-6.1754;106.8272;Ikon|Kota Tua;-6.1352;106.8133' })
+  const frames = [...card.node.querySelectorAll('iframe')]
+  assert.equal(frames.length, 2)
+  assert.deepEqual(frames.map(f => f.getAttribute('src')), [
+    'https://www.google.com/maps?q=-6.1754,106.8272&z=15&output=embed',
+    'https://www.google.com/maps?q=-6.1352,106.8133&z=15&output=embed',
+  ])
+  assert.ok(frames.every(f => f.getAttribute('referrerpolicy') === 'no-referrer' && f.getAttribute('sandbox') && f.getAttribute('title')))
+  assert.ok(!frames.some(f => /key=/.test(f.getAttribute('src'))))
+  const links = [...card.node.querySelectorAll('a')].filter(x => x.textContent === 'Buka di Google Maps')
+  assert.deepEqual(links.map(x => x.getAttribute('href')), [
+    'https://www.google.com/maps/search/?api=1&query=-6.1754,106.8272',
+    'https://www.google.com/maps/search/?api=1&query=-6.1352,106.8133',
+  ])
+  assert.equal(card.node.querySelectorAll('img').length, 0)
+  // The static OSM grid is the fallback behind a button, and the button goes back.
+  await click(card.node, 'Peta statis')
+  assert.equal(card.node.querySelectorAll('iframe').length, 0)
+  assert.equal(card.node.querySelectorAll('img').length, 9)
+  await click(card.node, 'Peta Google')
+  assert.equal(card.node.querySelectorAll('iframe').length, 2)
+  await card.close()
+})
+
 test('map kind renders renderer-built static OSM tiles with labeled pins', async () => {
   sdk.calls.length = 0
   const card = await mounted({ kind: 'map', title: 'Tempat', places: 'Monas;-6.1754;106.8272;Ikon|Kota Tua;-6.1352;106.8133' })
+  await click(card.node, 'Peta statis')
   const imgs = [...card.node.querySelectorAll('img')]
   assert.equal(imgs.length, 9)
   assert.ok(imgs.every(i => i.src.startsWith('https://tile.openstreetmap.org/')), imgs.map(i => i.src).join(','))
@@ -479,11 +506,13 @@ test('duplicate wizard step labels restore the step the user completed', async (
 test('map frames every pin inside the tile grid and across the antimeridian', async () => {
   const pinsOf = node => [...node.querySelectorAll('div[style*="translate(-50%"]')].map(d => [parseFloat(d.style.left), parseFloat(d.style.top)])
   const wide = await mounted({ kind: 'map', title: 'M', places: 'Jakarta;-6.2;106.8|Surabaya;-7.25;112.7' })
+  await click(wide.node, 'Peta statis')
   const pins = pinsOf(wide.node)
   assert.equal(pins.length, 2)
   assert.ok(pins.every(([l, t]) => l > 2 && l < 98 && t > 6 && t < 94), JSON.stringify(pins))
   await wide.close()
   const dl = await mounted({ kind: 'map', title: 'M', places: 'Timur;-17;179.5|Barat;-17;-179.5' })
+  await click(dl.node, 'Peta statis')
   const tiles = [...dl.node.querySelectorAll('img')].map(i => i.src.match(/\/(\d+)\/(\d+)\/(\d+)\.png$/).slice(1).map(Number))
   const z = tiles[0][0], xs = new Set(tiles.map(x => x[1]))
   assert.ok(xs.has(0) && xs.has(2 ** z - 1), `z=${z} xs=${[...xs]}`)
