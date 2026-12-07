@@ -50,6 +50,42 @@ values are negative controls. This tests behavior, not model selection.
 - Full Aero + Nebula regression run on supported Python 3.14: 442 passed,
   8 runtime-dependent skips. This includes the 6 Aero contract tests above.
 
+## Map browser harness (network-dependent, not in `npm test`)
+
+`tests/runtime/map-browser.mjs` renders the map entry through the committed
+bundle in a real Chromium and proves the Google embed actually loads. It
+needs network access to `google.com` and is run manually, not by the default
+`npm test`:
+
+```sh
+cd plugins/aero/tests/runtime
+npm ci   # only if dependencies are not already installed
+CHROME_PATH=/usr/bin/google-chrome AERO_ARTIFACTS=/tmp/opencode/map-embed-artifacts node map-browser.mjs
+```
+
+`CHROME_PATH` is optional: when unset, Playwright's bundled Chromium is used;
+set it to a system Chrome (for example `/usr/bin/google-chrome`) when that
+browser is the one under test. `AERO_ARTIFACTS` overrides the screenshot
+output directory (default `artifacts/` beside the harness).
+
+What it proves: the card renders one iframe per place (count equals the
+fixture's places), every iframe has a nonzero box, the landed
+`/maps/embed` documents return HTTP 200 (with no Google document response
+>= 400), at least one child frame URL is a Google Maps embed page, and the
+`screenshot` (`aero-map-embed.png`) is written. The harness fails loudly
+(nonzero exit) otherwise, instead of passing on DOM presence alone. It also
+exercises the embed sandbox as committed, so a sandbox change that breaks
+the embed fail here before it ships.
+
+Limits: network-dependent — Google must be reachable and willing to serve
+the embed from the test environment (region, consent or bot checks can make
+it fail for reasons unrelated to Aero). The keyless `output=embed` endpoint
+is undocumented and may change without notice. This is a headless-Chromium
+harness render of the committed bundle, not a live Electron-host visual
+check, and it does not exercise the "Peta statis" OpenStreetMap pan/zoom
+fallback (covered by the React DOM suite) or map visual quality beyond the
+saved screenshot.
+
 ## Authorized temporary live smoke
 
 On 2026-11-18 at 06:38-06:40 Asia/Jakarta, renderer and skill from functional head

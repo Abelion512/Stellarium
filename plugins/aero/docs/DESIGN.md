@@ -141,12 +141,12 @@ chart, interview, quiz, table, map, plus the `visualcards` media directive.
 (bounded by the 60-character cell contract): a table that fits the pane
 renders full-width with no scrolling, and a table wider than the pane
 scrolls horizontally inside the card instead of compressing. `map` takes 1-5 places as
-name;latitude;longitude with an optional note and embeds one keyless Google Maps iframe per place (legacy output=embed endpoint, undocumented by Google, so it may change; each place also has a visible "Buka di Google Maps" link) and offers a "Peta statis" button that shows a STATIC 3x3
-OpenStreetMap tile grid with labeled pins - the renderer builds the tile URLs
+name;latitude;longitude with an optional note. By default it embeds one keyless Google Maps iframe per place (legacy output=embed endpoint, undocumented by Google, so it may change; coordinates and the viewer IP go to Google when the card renders; each place also has a visible "Buka di Google Maps" link). A "Peta statis" button toggles to an interactive 3x3
+OpenStreetMap tile grid with labeled pins and pan/zoom (no Google request) - the renderer builds the tile URLs
 itself (the model never supplies URLs), shows a visible
 "© OpenStreetMap contributors" attribution, and is labeled "Peta statis". It
-is not interactive-map parity with the GPT/Gemini references (no pan/zoom,
-no place side panel with photos, hours or Directions/Website/Call actions).
+is not interactive-map parity with the GPT/Gemini references (no place
+side panel with photos, hours or Directions/Website/Call actions).
 Checked against the live OSM Tile Usage Policy
 (operations.osmfoundation.org/policies/tiles/): within this bounded
 demonstration (9 tiles per map, no bulk download or prefetch) the static
