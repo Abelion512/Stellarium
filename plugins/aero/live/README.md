@@ -26,3 +26,7 @@ Chromium, then `npm run test:browser`. This uses the pinned host parser fixture,
 real React DOM and Aero with a fake SDK bridge. It creates no user-host session.
 Screenshots/report go to `artifacts/` (or `$AERO_ARTIFACTS`). It is not the live
 smoke above and does not prove autonomous live-model skill selection.
+
+Map kind: add `--kind map` to send a two-place `kind="map"` card and assert both
+place names render natively (the map is a static OpenStreetMap tile grid, not an
+interactive map).
