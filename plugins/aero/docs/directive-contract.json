@@ -134,7 +134,7 @@
         "title",
         "places"
       ],
-      "description": "Static OpenStreetMap tile grid (renderer-built 3x3 tiles) with labeled pins; places are name;lat;lon;note rows. Static only, never claims interactive-map parity."
+      "description": "Default: one keyless Google Maps embed iframe per place (renderer-built from validated coordinates only; coordinates and viewer IP go to Google when the card renders; undocumented endpoint may change), each with a 'Buka di Google Maps' link. The 'Peta statis' toggle switches to an interactive OpenStreetMap pan/zoom fallback with labeled pins (no Google request). places are name;lat;lon;note rows."
     }
   },
   "limits": {
@@ -167,6 +167,6 @@
   "values_are_untrusted": true,
   "secrets_allowed": false,
   "network_allowed": false,
-  "network_note": "network_allowed=false means directive data cannot supply URLs or request network access. The renderer itself makes two bounded kinds of request: the map kind builds 9 OpenStreetMap tile URLs (tile.openstreetmap.org, no model-supplied URL), and visualcard/visualcards load a model-supplied https image URL only after the viewer clicks the load button, and only after safeCardUrl validation (text-level rejection of IP literals, private and wildcard-DNS hostnames; DNS resolution is not checked, so the click-to-load step is what keeps an untrusted host from seeing the viewer by default).",
+  "network_note": "network_allowed=false means directive data cannot supply URLs or request network access. The renderer itself makes two bounded kinds of request: the map kind embeds one keyless Google Maps iframe per place by default (https://www.google.com/maps?q=lat,lng&output=embed, numbers only; coordinates and viewer IP go to Google when the card renders, and that undocumented endpoint may change) and, in the 'Peta statis' fallback view, builds 9 OpenStreetMap tile URLs (tile.openstreetmap.org, no model-supplied URL, no Google request), and visualcard/visualcards load a model-supplied https image URL only after the viewer clicks the load button, and only after safeCardUrl validation (text-level rejection of IP literals, private and wildcard-DNS hostnames; DNS resolution is not checked, so the click-to-load step is what keeps an untrusted host from seeing the viewer by default).",
   "fallback": "Concise text; preview only when a separate verified HTML artifact is needed."
 }
