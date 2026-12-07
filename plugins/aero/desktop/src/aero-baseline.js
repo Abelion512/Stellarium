@@ -391,6 +391,8 @@ function MapView({ model, muted, button, setMapStatic }) {
 // Google Maps keyless embed (legacy output=embed endpoint: no key, no billing, but undocumented by Google, so it
 // can change without notice). One iframe per place. The URL is built here from validated numbers only; the model
 // never supplies a URL. The interactive OSM MapView stays available through the "Peta statis" button as the fallback.
+// Sandbox omits allow-same-origin (verified by map-browser.mjs: embed loads without it); allow-scripts alone does
+// not let the embed strip its own sandbox. Coordinates go to Google when the embed renders; see docs/USAGE.md.
 const MAP_EMBED_ZOOM = 15
 function mapCoord(n) { return Number(n.toFixed(6)) }
 function googleEmbedUrl(pl) { return `https://www.google.com/maps?q=${mapCoord(pl.lat)},${mapCoord(pl.lon)}&z=${MAP_EMBED_ZOOM}&output=embed` }
@@ -404,13 +406,13 @@ function renderMap(p) {
       jsx('div', { key: 'name', style: { fontWeight: 600, marginBottom: 4 }, children: pl.note ? pl.name + ' - ' + pl.note : pl.name }),
       jsx('iframe', {
         key: 'frame', title: 'Google Maps: ' + pl.name, src: googleEmbedUrl(pl), loading: 'lazy', referrerPolicy: 'no-referrer',
-        sandbox: 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox',
+        sandbox: 'allow-scripts allow-popups allow-popups-to-escape-sandbox',
         style: { width: '100%', height: 220, border: 0, borderRadius: 8, display: 'block' },
       }),
       jsx('a', { key: 'open', href: googleOpenUrl(pl), target: '_blank', rel: 'noreferrer noopener', style: { ...muted, display: 'inline-block', marginTop: 4 }, children: 'Buka di Google Maps' }),
     ] })),
     jsx('div', { key: 'tools', children: jsx('button', { type: 'button', style: button, onClick: () => setMapStatic(true), children: 'Peta statis' }) }),
-    jsx('div', { key: 'note', style: muted, children: 'Peta Google disematkan; kalau tidak tampil, pakai tautan atau Peta statis.' }),
+    jsx('div', { key: 'note', style: muted, children: 'Peta Google disematkan; koordinat tempat dikirim ke Google saat peta tampil. Kalau tidak tampil, pakai tautan atau Peta statis.' }),
   ] })]
 }
 
