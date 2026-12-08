@@ -123,6 +123,13 @@ async def smoke(title: str, timeout: float, kind: str = "status") -> dict:
                 if state.get("hits", 0) >= 2:
                     # A map must also render real tile images, so plain prose naming both places cannot pass.
                     if kind == "map" and not state.get("tiles"):
+                        # Tiles render only in the "Peta statis" fallback; the
+                        # default view is the Google embed. Open the fallback first.
+                        await page.eval(
+                            "(()=>{const b=[...document.querySelectorAll('button')]"
+                            ".find(b=>(b.textContent||'').includes('Peta statis'));"
+                            "if(b)b.click();return !!b})()"
+                        )
                         continue
                     if state.get("load") and state.get("register") and not state.get("raw"):
                         return {"ok": True, "title": title, "observed": state}
