@@ -50,6 +50,17 @@ def test_non_python_change_passes():
     assert violations(["plugins/aero/skills/aero/SKILL.md"], []) == []
 
 
+def test_js_code_change_without_tests_fails():
+    files = ["plugins/aero/desktop/src/index.mjs", "plugins/aero/docs/USAGE.md"]
+    problems = violations(files, [])
+    assert len(problems) == 1
+    assert "tests" in problems[0]
+
+
+def test_ts_fixture_change_passes():
+    assert violations(["plugins/aero/fixtures/transcript-directives.ts"], []) == []
+
+
 def test_no_doc_needed_label_overrides():
     files = ["plugins/aero/runtime/engine.py"]
     assert violations(files, ["no-doc-needed"]) == []

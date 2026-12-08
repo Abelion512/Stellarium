@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """PR check: behavior changes must ship code + tests + docs in the same diff.
 
-Rule: a diff that changes a non-test ``*.py`` under ``plugins/<id>/`` must also
-change at least one file under ``plugins/<id>/tests/**`` or ``e2e/**``, and at
-least one of ``plugins/<id>/docs/USAGE.md``, ``docs/VALIDATION.md`` or
-``docs/VERIFICATION.md``. A PR labelled ``no-doc-needed`` overrides.
+Rule: a diff that changes a non-test source file (``*.py``, ``*.js``, ``*.ts``,
+``*.mjs``) under ``plugins/<id>/`` must also change at least one file under
+``plugins/<id>/tests/**`` or ``e2e/**``, and at least one of
+``plugins/<id>/docs/USAGE.md``, ``docs/VALIDATION.md`` or
+``docs/VERIFICATION.md``. Tests, fixtures, e2e, docs and skills are not
+behavior sources. A PR labelled ``no-doc-needed`` overrides.
 
 Inputs: ``PR_BASE_SHA`` (diff base; the check skips with exit 0 when unset) and
 ``PR_LABELS`` (comma-separated). Alternatively pass the changed-file list on
@@ -20,7 +22,8 @@ import sys
 from _pr_diff import read_changed_files, read_labels, report
 
 DOC_NAMES = ("docs/USAGE.md", "docs/VALIDATION.md", "docs/VERIFICATION.md")
-CODE_RE = re.compile(r"^plugins/(?P<id>[^/]+)/.*\.py$")
+CODE_RE = re.compile(r"^plugins/(?P<id>[^/]+)/.*\.(?:py|js|ts|mjs)$")
+NON_BEHAVIOR_DIRS = ("/tests/", "/fixtures/", "/e2e/", "/docs/", "/skills/")
 
 
 def violations(changed_files, labels):
@@ -30,7 +33,7 @@ def violations(changed_files, labels):
     changed_plugins = set()
     for path in files:
         match = CODE_RE.match(path)
-        if match and "/tests/" not in path:
+        if match and not any(d in path for d in NON_BEHAVIOR_DIRS):
             changed_plugins.add(match.group("id"))
     problems = []
     for plugin in sorted(changed_plugins):

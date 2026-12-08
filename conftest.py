@@ -18,7 +18,7 @@ pytest = importlib.import_module("pytest")
 def pytest_runtest_makereport(item, call):  # pragma: no cover - exercised in CI
     outcome = yield
     report = outcome.get_result()
-    if call.when != "call" or not report.skipped:
+    if call.when not in ("setup", "call") or not report.skipped:
         return
     reason = ""
     marker = item.get_closest_marker("skip") or item.get_closest_marker("skipif")

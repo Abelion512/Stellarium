@@ -38,7 +38,7 @@ SYNTHETIC_HINT = "synthetic"
 def _iter_files():
     for pattern in SCOPED_GLOBS:
         for path in sorted(ROOT.glob(pattern)):
-            if path.is_file() and not path.name.startswith("test_no_secret_literals"):
+            if path.is_file() and path != Path(__file__).resolve():
                 yield path
 
 
@@ -49,12 +49,11 @@ def test_no_secret_shaped_literals():
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        lowered = text.lower()
         for line_number, line in enumerate(text.splitlines(), start=1):
             for label, pattern in SECRET_PATTERNS.items():
                 if not pattern.search(line):
                     continue
-                if ALLOW_MARKER in line or SYNTHETIC_HINT in lowered:
+                if ALLOW_MARKER in line or SYNTHETIC_HINT in line.lower():
                     continue
                 findings.append(f"{path.relative_to(ROOT)}:{line_number}: {label}")
     assert not findings, "secret-shaped literals without a synthetic marker:\n" + "\n".join(findings)

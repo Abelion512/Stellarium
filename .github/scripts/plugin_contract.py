@@ -129,7 +129,7 @@ def _check_no_vendored_router(plugin_dir: Path, errors: list[str]) -> None:
     folder is absent); only actual vendored code fails.
     """
     for path in sorted(plugin_dir.rglob("*")):
-        if any("9router" in part for part in path.parts):
+        if any("9router" in part for part in path.relative_to(plugin_dir).parts):
             errors.append(f"{path}: vendored decolua/9router code is banned in plugins")
             continue
         if not path.is_file() or path.suffix not in TEXT_SUFFIXES:

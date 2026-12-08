@@ -174,10 +174,6 @@ class PluginContractTests(unittest.TestCase):
             self.assertTrue(any("no plugins found" in error for error in errors), errors)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class PluginContractExtensionTests(unittest.TestCase):
     def test_validation_or_verification_doc_accepted(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -272,3 +268,7 @@ class PluginContractExtensionTests(unittest.TestCase):
             )
             write_catalog(root, [{"id": "alpha", "path": "plugins/alpha"}])
             self.assertEqual(validate(root), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
