@@ -34,11 +34,11 @@ The plugin uses Hermes's supported `register_system_prompt_section` API to add a
 - Only known PATH tokens in `read_file`, `write_file`, `patch`, `search_files` path slots can restore for local execution. Shell/terminal, URLs, outbound messages and masked delegate goals are blocked rather than interpolated. This can limit coding workflows; it is not transparent shell support.
 - Required mode checks main/aux model payloads, schemas, JSON tool arguments and tool-result replay. Main text/reasoning/interim replies are held until the final transform.
 - Recognized authentication-session material (header/storage cookie values, standalone JSESSIONID/sessionid assignments, JWT-shaped data) is denied before model delivery. Generic process session_id values are not proof of credentials. Tool definitions are documentation, not live cookie containers; recognized values are still redacted. Normal documentation mentioning cookies is allowed. Coverage is structural/header detection, not full cookie detection. JSON {"sessionid":"abc"}, prose user_session=abc logged_in=yes, bare name=value and unknown unlabelled opaque values can pass detection.
-- Images/audio/binary/unsupported objects are denied, not inspected by OCR. Unsupported provider transports deny in required mode. Current supported route is OpenAI SDK Chat Completions, not Responses/Codex, Anthropic/Bedrock/Gemini adapters or MoA.
+- Images/audio/binary/unsupported objects are denied, not inspected by OCR. Unsupported provider transports deny in required mode. This plugin's guarded dispatch route is OpenAI SDK Chat Completions, not Responses/Codex, Anthropic/Bedrock/Gemini adapters or MoA. Native Anthropic/Gemini payloads are checked by the matching pinned core (see "Native route boundary"), not by this plugin's adapters.
 
 ## Limits and recovery
 
-The required JSON payload ceiling is 2 MiB, with a 10-second bounded policy call. One string over 128 KiB or dense/expensive content can be withheld and cause denial. Mapping is capped at 4096 entries and 2 MB per session, 64 sessions, one-hour idle expiry. There is no silent eviction to make old tokens point somewhere else. For a true capacity refusal, start a fresh session or reduce the input locally. A media/unsupported/foreign-token refusal needs the relevant input changed, not merely retrying or switching providers.
+The required JSON payload ceiling is 2 MiB, with a policy call bounded at 10 seconds by the matching pinned core (not by this plugin alone). One string over 128 KiB or dense/expensive content can be withheld and cause denial. Mapping is capped at 4096 entries and 2 MB per session, 64 sessions, one-hour idle expiry. There is no silent eviction to make old tokens point somewhere else. For a true capacity refusal, start a fresh session or reduce the input locally. A media/unsupported/foreign-token refusal needs the relevant input changed, not merely retrying or switching providers.
 
 ## Disable / rollback
 
@@ -66,7 +66,7 @@ The guard fails closed, never crashes the host, and never falls through to unmas
 - Skill registration never blocks core middleware: a missing `SKILL.md` file or a raising host API skips one skill and registers the rest. Masking is unaffected.
 - `pii_middleware` remnant path: when the request walk fails and the JSON round trip cannot produce a sendable payload, a held stub request (no model, marker content) is returned. The original request is never sent raw.
 
-`nebula/pii_middleware.py` is a standalone optional middleware (`PUBLIC`/`INTERNAL`/`CONFIDENTIAL` levels, copy-on-write masking with `[REDACTED]` markers). The consolidated plugin does **not** auto-register it; `register()` wires the guard's own `llm_request` path (`optional_request`). Register `pii_middleware` explicitly if you want that layering, and expect both layers then apply. It is exercised by `tests/test_pii_middleware.py`, `tests/test_credentials.py` and `validation/run_matrix.py`.
+`plugins/nebula/pii_middleware.py` is a standalone optional middleware (`PUBLIC`/`INTERNAL`/`CONFIDENTIAL` levels, copy-on-write masking with `[REDACTED]` markers). The consolidated plugin does **not** auto-register it; `register()` wires the guard's own `llm_request` path (`optional_request`). Register `pii_middleware` explicitly if you want that layering, and expect both layers then apply. It is exercised by `tests/test_pii_middleware.py`, `tests/test_credentials.py` and `validation/run_matrix.py`.
 
 
 ## Native route boundary

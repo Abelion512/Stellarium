@@ -12,6 +12,7 @@ This is compatibility evidence for that exact fork commit. It does not certify s
 
 - `test_privacy_wire.py`: main and auxiliary provider requests and tool-result replay.
   It also tests mixed adversarial input forms across all observed provider requests, fail-closed handling of invisible Unicode labels, and final-output redaction.
+- `test_angle_placeholder_wire.py`: placeholder/angle-form values seen on the wire.
 - `test_loopback_provider.py`: the synthetic local OpenAI-compatible provider.
 - `test_support_environment.py`: child-process environment allowlisting.
 - `support/loopback_provider.py`: server fixture that records local test traffic.

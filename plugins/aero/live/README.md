@@ -28,5 +28,7 @@ Screenshots/report go to `artifacts/` (or `$AERO_ARTIFACTS`). It is not the live
 smoke above and does not prove autonomous live-model skill selection.
 
 Map kind: add `--kind map` to send a two-place `kind="map"` card and assert both
-place names render natively (the map is a static OpenStreetMap tile grid, not an
-interactive map).
+place names render natively and, after opening the "Peta statis" fallback,
+renderer-built OpenStreetMap tile images are in the DOM. The card's default
+view is one keyless Google Maps embed per
+place; the OSM tiles back the "Peta statis" fallback.
