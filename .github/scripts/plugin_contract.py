@@ -20,6 +20,15 @@ SHA_RE = re.compile(r"^[a-f0-9]{40}$")
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SKILL_FRONTMATTER_RE = re.compile(r"^---\n(.*?)\n---\n", re.S)
 PLUGIN_PATH_RE = re.compile(r"^plugins/([A-Za-z0-9][A-Za-z0-9_-]*)$")
+IMPORT_RE = re.compile(r"^\s*(?:import|from)\s+([A-Za-z0-9_]+)", re.M)
+
+# Naming bans from the root guide: no owner suffix, no external model-tier labels.
+BANNED_NAME_SUFFIXES = ("-abelion",)
+MODEL_TIER_TOKENS = {
+    "gpt", "claude", "opus", "sonnet", "haiku", "gemini", "llama",
+    "mistral", "qwen", "deepseek", "grok",
+}
+TEXT_SUFFIXES = {".py", ".js", ".mjs", ".ts", ".md", ".yaml", ".yml", ".json"}
 
 
 def _read_yaml(path: Path) -> object:
@@ -48,6 +57,90 @@ def _check_manifest(plugin_dir: Path, errors: list[str]) -> dict | None:
     return manifest
 
 
+def _check_naming(plugin_dir: Path, errors: list[str]) -> None:
+    pid = plugin_dir.name
+    lowered = pid.lower()
+    for suffix in BANNED_NAME_SUFFIXES:
+        if lowered.endswith(suffix):
+            errors.append(f"{plugin_dir}: plugin id must not end with {suffix!r}")
+    tokens = set(re.split(r"[-_]", lowered))
+    banned = tokens & MODEL_TIER_TOKENS
+    if banned:
+        errors.append(f"{plugin_dir}: plugin id uses external model-tier label(s): {sorted(banned)}")
+
+
+def _check_skill_registration(plugin_dir: Path, errors: list[str]) -> None:
+    """Every skills/<name>/SKILL.md must be registered through ctx.register_skill."""
+    skills = sorted((plugin_dir / "skills").glob("*/SKILL.md"))
+    if not skills:
+        return
+    init_path = plugin_dir / "__init__.py"
+    if not init_path.is_file():
+        errors.append(f"{init_path}: missing loader module; skills cannot be registered")
+        return
+    source = init_path.read_text(encoding="utf-8")
+    if "register_skill" not in source:
+        errors.append(f"{init_path}: skills exist but nothing calls ctx.register_skill")
+        return
+    for path in skills:
+        if path.parent.name not in source:
+            errors.append(f"{path}: skill {path.parent.name!r} is not registered in {init_path}")
+
+
+def _check_python_dependencies(plugin_dir: Path, manifest: dict | None, errors: list[str]) -> None:
+    """A declared python_dependency that is never imported is dead weight."""
+    if not isinstance(manifest, dict):
+        return
+    dependencies = manifest.get("python_dependencies")
+    if not dependencies:
+        return
+    if not isinstance(dependencies, list):
+        errors.append(f"{plugin_dir / 'plugin.yaml'}: python_dependencies must be a list")
+        return
+    imported: set[str] = set()
+    for path in plugin_dir.rglob("*.py"):
+        try:
+            source = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        imported.update(match.group(1) for match in IMPORT_RE.finditer(source))
+    for dependency in dependencies:
+        if not isinstance(dependency, str):
+            errors.append(f"{plugin_dir / 'plugin.yaml'}: invalid python_dependency: {dependency!r}")
+            continue
+        module = re.split(r"[<>=!~\[]", dependency, maxsplit=1)[0].strip().replace("-", "_")
+        if module and module not in imported:
+            errors.append(
+                f"{plugin_dir / 'plugin.yaml'}: python_dependency {dependency!r} is never imported"
+            )
+
+
+VENDOR_IMPORT_RE = re.compile(
+    r"^\s*(?:from|import)\s+[\w.]*9router|require\(['\"][^'\"]*9router|from\s+['\"][^'\"]*9router",
+    re.M,
+)
+
+
+def _check_no_vendored_router(plugin_dir: Path, errors: list[str]) -> None:
+    """Vendored 9router code is banned: a folder named *9router* or an import of it.
+
+    Plain-text mentions are fine (docs and the guard test that asserts the
+    folder is absent); only actual vendored code fails.
+    """
+    for path in sorted(plugin_dir.rglob("*")):
+        if any("9router" in part for part in path.parts):
+            errors.append(f"{path}: vendored decolua/9router code is banned in plugins")
+            continue
+        if not path.is_file() or path.suffix not in TEXT_SUFFIXES:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if VENDOR_IMPORT_RE.search(text):
+            errors.append(f"{path}: importing vendored decolua/9router code is banned in plugins")
+
+
 def _check_docs(plugin_dir: Path, errors: list[str]) -> None:
     if not (plugin_dir / "AGENTS.md").is_file():
         errors.append(f"{plugin_dir / 'AGENTS.md'}: missing plugin guide")
@@ -55,6 +148,12 @@ def _check_docs(plugin_dir: Path, errors: list[str]) -> None:
         path = plugin_dir / rel
         if not path.is_file():
             errors.append(f"{path}: missing required plugin doc")
+    # The scaffold writes docs/VALIDATION.md; aero predates it with
+    # docs/VERIFICATION.md. Either proves the validation layer is documented.
+    if not any(
+        (plugin_dir / rel).is_file() for rel in ("docs/VALIDATION.md", "docs/VERIFICATION.md")
+    ):
+        errors.append(f"{plugin_dir / 'docs'}: missing validation doc (VALIDATION.md or VERIFICATION.md)")
     skills = sorted((plugin_dir / "skills").glob("*/SKILL.md"))
     if not skills:
         errors.append(f"{plugin_dir / 'skills'}: at least one skills/*/SKILL.md is required")
@@ -159,10 +258,14 @@ def validate(root: Path) -> list[str]:
     if not plugin_dirs:
         return [f"{root / 'plugins'}: no plugins found"]
     for plugin_dir in plugin_dirs:
-        _check_manifest(plugin_dir, errors)
+        manifest = _check_manifest(plugin_dir, errors)
+        _check_naming(plugin_dir, errors)
         _check_docs(plugin_dir, errors)
         _check_tests(plugin_dir, errors)
         _check_e2e(plugin_dir, errors)
+        _check_skill_registration(plugin_dir, errors)
+        _check_python_dependencies(plugin_dir, manifest, errors)
+        _check_no_vendored_router(plugin_dir, errors)
     _check_catalog(root, {path.name for path in plugin_dirs}, errors)
     return errors
 
