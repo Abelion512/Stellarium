@@ -54,6 +54,15 @@ commit, not a mutable ref. Compare with `git grep -n "uses:" origin/main --
 
 ## Local equivalents
 
+The shortest local check for one plugin is the wrapper (compile + tests +
+plugin contract):
+
+```bash
+scripts/check-plugin PLUGIN_ID   # replace PLUGIN_ID with the catalog id
+```
+
+The equivalent steps by hand:
+
 ```bash
 P=plugins/PLUGIN_ID   # replace PLUGIN_ID with the catalog id
 python -m compileall -q "$P"
@@ -78,3 +87,16 @@ git diff --exit-code -- docs/assets
 
 E2E requires the pinned Hermes host; see `AGENTS.md`. A green CI run is evidence
 for its tested commit and paths only.
+
+## PR-diff policy checks (available, not yet wired)
+
+Two scripts encode PR-level policy. Both read `PR_BASE_SHA` (diff base) and
+`PR_LABELS` (comma-separated) and exit 0 with a skip notice when `PR_BASE_SHA`
+is unset, so they are safe to wire into a PR workflow later:
+
+- `.github/scripts/check_change_coverage.py`: a diff changing non-test `*.py`
+  under `plugins/<id>/` must also change that plugin's tests (or `e2e/`) and
+  one of its `docs/USAGE.md`, `docs/VALIDATION.md` or `docs/VERIFICATION.md`;
+  the PR label `no-doc-needed` overrides.
+- `.github/scripts/check_cross_plugin.py`: a diff touching two plugins fails
+  unless the PR carries the label `cross-plugin`.
