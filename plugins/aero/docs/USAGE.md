@@ -14,6 +14,14 @@ Flow/chart controls
 are local exploration. Only wizard completion persists per owning chat/card;
 other state is temporary. Marking a checklist step is not evidence of execution.
 
+## Listing cards (aero-listing)
+
+The bundled `aero-listing` skill covers comparisons of two or more products or
+places: it emits one fenced `listing` block with a JSON array rendered as
+listing cards (needs a host build with the native listing renderer). Every
+field comes from grounded sources — never invented prices, photos, pros or
+links — and each card keeps its sources as link entries.
+
 ## Map cards
 
 A `map` card takes 1-5 places (`places="name;lat;lon;note|..."`; the model

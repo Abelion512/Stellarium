@@ -14,6 +14,11 @@ link this package's `desktop/` directory into the intended profile's
 `desktop-plugins/aero` directory, then reload that host. For a default profile,
 from this package directory:
 
+Prerequisite for the native path: Aero's `desktop/` folder must be installed in
+the host's desktop-plugins directory, and the host must provide
+`TranscriptDirectiveProps.sessionId` and `host.composer.submit(sessionId, text)`.
+Serving the file alone does not prove registration.
+
 ```sh
 mkdir -p "$HOME/.hermes/desktop-plugins"
 ln -s "$PWD/desktop" "$HOME/.hermes/desktop-plugins/aero"
