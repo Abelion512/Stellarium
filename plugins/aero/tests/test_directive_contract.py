@@ -72,22 +72,31 @@ class DirectiveContractTests(unittest.TestCase):
         import ast
         init_path = PLUGIN / "__init__.py"
         tree = ast.parse(init_path.read_text())
-        desc = None
+        descriptions = {}
         for node in ast.walk(tree):
-            if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "_SKILL_DESCRIPTION":
-                desc = ast.literal_eval(node.value)
-        self.assertIsNotNone(desc)
-        self.assertLessEqual(len(desc), 60)
-        self.assertTrue(desc.startswith("skill_view('aero:aero')"), desc)
+            if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in (
+                "_SKILL_DESCRIPTION",
+                "_LISTING_SKILL_DESCRIPTION",
+            ):
+                descriptions[node.targets[0].id] = ast.literal_eval(node.value)
+        for variable, prefix in (
+            ("_SKILL_DESCRIPTION", "skill_view('aero:aero')"),
+            ("_LISTING_SKILL_DESCRIPTION", "skill_view('aero:aero-listing')"),
+        ):
+            desc = descriptions.get(variable)
+            self.assertIsNotNone(desc, variable)
+            self.assertLessEqual(len(desc), 60, variable)
+            self.assertTrue(desc.startswith(prefix), desc)
 
     def test_skill_documents_blank_line_rule(self):
         # Host v0.23.2 only segments text-only paragraphs; its soft-break step
         # makes directives one newline apart share a paragraph that then renders
         # NONE of them. SKILL.md must teach blank-line separation, and the
-        # fixture examples must follow it.
+        # 4800-character paragraph cap lives in DIRECTIVES.md.
         skill = (PLUGIN / "skills" / "aero" / "SKILL.md").read_text()
-        self.assertIn("one blank line before and after", skill)
-        self.assertIn("4800", skill)
+        self.assertIn("a blank line before and after", skill)
+        directives = (PLUGIN / "docs" / "DIRECTIVES.md").read_text()
+        self.assertIn("4800", directives)
 
     def test_limits_are_bounded(self):
         limits = self.contract["limits"]
@@ -109,6 +118,7 @@ class DirectiveContractTests(unittest.TestCase):
 
         module.register(Ctx())
         self.assertEqual(calls[0][:2], ("aero", "SKILL.md"))
+        self.assertEqual(calls[1][:2], ("aero-listing", "SKILL.md"))
 
     def test_register_survives_a_failing_skill_registration(self):
         import importlib.util
