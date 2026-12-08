@@ -7,6 +7,8 @@ catalog. Adding a plugin must not require editing this file or the CI workflow.
 from __future__ import annotations
 
 import argparse
+import ast
+import importlib.metadata
 import json
 import re
 import sys
@@ -29,10 +31,25 @@ MODEL_TIER_TOKENS = {
     "mistral", "qwen", "deepseek", "grok",
 }
 TEXT_SUFFIXES = {".py", ".js", ".mjs", ".ts", ".md", ".yaml", ".yml", ".json"}
+# Distributions whose import name differs from the distribution name; covers
+# environments where the distribution is not installed to query metadata.
+DIST_IMPORT_FALLBACK = {
+    "pyyaml": {"yaml"},
+    "pillow": {"PIL"},
+    "beautifulsoup4": {"bs4"},
+    "python-dateutil": {"dateutil"},
+    "scikit-learn": {"sklearn"},
+}
+# Test-only imports must not justify a declared runtime dependency.
+NON_RUNTIME_PARTS = {"tests", "e2e", "fixtures"}
 
 
 def _read_yaml(path: Path) -> object:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def _normalized_dist(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name.lower())
 
 
 def _check_manifest(plugin_dir: Path, errors: list[str]) -> dict | None:
@@ -79,11 +96,63 @@ def _check_skill_registration(plugin_dir: Path, errors: list[str]) -> None:
         errors.append(f"{init_path}: missing loader module; skills cannot be registered")
         return
     source = init_path.read_text(encoding="utf-8")
-    if "register_skill" not in source:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as exc:
+        errors.append(f"{init_path}: unparseable: {exc}")
+        return
+
+    def is_register_call(node: ast.AST) -> bool:
+        if not isinstance(node, ast.Call):
+            return False
+        func = node.func
+        return (isinstance(func, ast.Attribute) and func.attr == "register_skill") or (
+            isinstance(func, ast.Name) and func.id == "register_skill"
+        )
+
+    def literal_names(node: ast.AST | None) -> set[str]:
+        names: set[str] = set()
+        if isinstance(node, (ast.Tuple, ast.List)):
+            for elt in node.elts:
+                if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                    names.add(elt.value)
+                elif (
+                    isinstance(elt, (ast.Tuple, ast.List))
+                    and elt.elts
+                    and isinstance(elt.elts[0], ast.Constant)
+                    and isinstance(elt.elts[0].value, str)
+                ):
+                    names.add(elt.elts[0].value)
+        return names
+
+    assigns: dict[str, ast.AST] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    assigns[target.id] = node.value
+
+    registered: set[str] = set()
+    has_call = False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and is_register_call(node):
+            has_call = True
+            if (
+                node.args
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+            ):
+                registered.add(node.args[0].value)
+        if isinstance(node, ast.For) and any(is_register_call(child) for child in ast.walk(node)):
+            iterable: ast.AST = node.iter
+            if isinstance(iterable, ast.Name):
+                iterable = assigns.get(iterable.id, iterable)
+            registered.update(literal_names(iterable))
+    if not has_call:
         errors.append(f"{init_path}: skills exist but nothing calls ctx.register_skill")
         return
     for path in skills:
-        if path.parent.name not in source:
+        if path.parent.name not in registered:
             errors.append(f"{path}: skill {path.parent.name!r} is not registered in {init_path}")
 
 
@@ -99,17 +168,36 @@ def _check_python_dependencies(plugin_dir: Path, manifest: dict | None, errors: 
         return
     imported: set[str] = set()
     for path in plugin_dir.rglob("*.py"):
+        if any(part in NON_RUNTIME_PARTS for part in path.relative_to(plugin_dir).parts):
+            continue
         try:
             source = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
         imported.update(match.group(1) for match in IMPORT_RE.finditer(source))
+    try:
+        packages = importlib.metadata.packages_distributions()
+    except Exception:
+        packages = {}
+    dist_imports: dict[str, set[str]] = {}
+    for top_level, dists in packages.items():
+        for dist in dists:
+            dist_imports.setdefault(_normalized_dist(dist), set()).add(top_level)
     for dependency in dependencies:
         if not isinstance(dependency, str):
             errors.append(f"{plugin_dir / 'plugin.yaml'}: invalid python_dependency: {dependency!r}")
             continue
-        module = re.split(r"[<>=!~\[]", dependency, maxsplit=1)[0].strip().replace("-", "_")
-        if module and module not in imported:
+        # Strip extras, version specifiers and markers: `PyYAML[extra]>=6; python_version>"3.8"`.
+        dist = re.split(r"[<>=!~\s\[;]", dependency, maxsplit=1)[0].strip().lower()
+        if not dist:
+            continue
+        candidates = (
+            DIST_IMPORT_FALLBACK.get(dist, set())
+            | DIST_IMPORT_FALLBACK.get(_normalized_dist(dist), set())
+            | dist_imports.get(_normalized_dist(dist), set())
+            | {dist.replace("-", "_")}
+        )
+        if not candidates & imported:
             errors.append(
                 f"{plugin_dir / 'plugin.yaml'}: python_dependency {dependency!r} is never imported"
             )

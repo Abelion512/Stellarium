@@ -3,10 +3,12 @@
 
 Rule: a diff that changes a non-test source file (``*.py``, ``*.js``, ``*.ts``,
 ``*.mjs``) under ``plugins/<id>/`` must also change at least one file under
-``plugins/<id>/tests/**`` or ``e2e/**``, and at least one of
+``plugins/<id>/tests/**``, ``plugins/<id>/e2e/**`` or a root ``e2e/**`` file
+mentioning the plugin, and at least one of
 ``plugins/<id>/docs/USAGE.md``, ``docs/VALIDATION.md`` or
 ``docs/VERIFICATION.md``. Tests, fixtures, e2e, docs and skills are not
-behavior sources. A PR labelled ``no-doc-needed`` overrides.
+behavior sources. A PR labelled ``no-doc-needed`` waives only the docs
+requirement.
 
 Inputs: ``PR_BASE_SHA`` (diff base; the check skips with exit 0 when unset) and
 ``PR_LABELS`` (comma-separated). Alternatively pass the changed-file list on
@@ -27,8 +29,7 @@ NON_BEHAVIOR_DIRS = ("/tests/", "/fixtures/", "/e2e/", "/docs/", "/skills/")
 
 
 def violations(changed_files, labels):
-    if "no-doc-needed" in labels:
-        return []
+    doc_waived = "no-doc-needed" in labels
     files = [f.strip("/") for f in changed_files if f.strip()]
     changed_plugins = set()
     for path in files:
@@ -38,7 +39,12 @@ def violations(changed_files, labels):
     problems = []
     for plugin in sorted(changed_plugins):
         has_test = any(
-            f.startswith(f"plugins/{plugin}/tests/") or f.startswith("e2e/")
+            f.startswith(f"plugins/{plugin}/tests/")
+            or f.startswith(f"plugins/{plugin}/e2e/")
+            or (
+                f.startswith("e2e/")
+                and plugin in re.split(r"[/\-_.]", f)
+            )
             for f in files
         )
         has_doc = any(
@@ -47,14 +53,18 @@ def violations(changed_files, labels):
         )
         missing = []
         if not has_test:
-            missing.append("tests under plugins/%s/tests/ or e2e/" % plugin)
-        if not has_doc:
+            missing.append(
+                "tests under plugins/%s/tests/, plugins/%s/e2e/ or e2e/ for %s"
+                % (plugin, plugin, plugin)
+            )
+        doc_missing = not has_doc and not doc_waived
+        if doc_missing:
             missing.append("one of %s" % ", ".join(f"plugins/{plugin}/{d}" for d in DOC_NAMES))
         if missing:
-            problems.append(
-                "plugins/%s code changed without %s (override: PR label `no-doc-needed`)"
-                % (plugin, " and ".join(missing))
-            )
+            message = "plugins/%s code changed without %s" % (plugin, " and ".join(missing))
+            if doc_missing:
+                message += " (override: PR label `no-doc-needed`)"
+            problems.append(message)
     return problems
 
 

@@ -46,6 +46,35 @@ PINNED_LIMIT_KEYS = (
     "map_note_chars",
 )
 
+# Anchored regex per pinned key (template with {value}): the label words that
+# precede the value in DIRECTIVES.md's "Contract limits" table, so a value
+# appearing elsewhere in the doc cannot satisfy a missing/wrong limit here.
+LIMIT_PATTERNS = {
+    "title_chars": r"\| title \| {value} characters",
+    "row_chars": r"label / table cell \| {value} characters",
+    "rows": r"rows per directive \| {value}\b",
+    "learning_rows": r"learning rows \(compare, form\) \| {value}\b",
+    "prompt_chars": r"submitted prompt \| {value} characters",
+    "field_value_chars": r"form field value \| {value} characters",
+    "flow_detail_chars": r"flow detail \| one 1-{value} character",
+    "choice_note_chars": r"choice note \| {value} characters",
+    "interview_groups": r"interview groups \| {value};",
+    "interview_options": r"options per group {value};",
+    "interview_option_title_chars": r"option title {value};",
+    "interview_option_desc_chars": r"option description {value} \|",
+    "quiz_questions": r"quiz questions \| {value};",
+    "quiz_options": r"options per question {value};",
+    "quiz_question_chars": r"; question {value};",
+    "quiz_option_chars": r"; option {value};",
+    "quiz_explain_chars": r"explanation {value} \|",
+    "table_columns": r"table columns \| {value};",
+    "table_rows": r"rows {value}; cell",
+    "table_cell_chars": r"(?m)cell {value} characters \|$",
+    "map_places": r"map places \| 1-{value},",
+    "map_place_name_chars": r"name {value}, note",
+    "map_note_chars": r"note {value},",
+}
+
 # Host-side caps that live outside the contract JSON.
 HOST_CAPS = ("2048", "4800")
 
@@ -60,12 +89,17 @@ class DirectivesDocTests(unittest.TestCase):
         self.contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
 
     def test_contract_limits_appear_in_the_doc(self):
+        self.assertEqual(set(LIMIT_PATTERNS), set(PINNED_LIMIT_KEYS))
         limits = self.contract["limits"]
         for key in PINNED_LIMIT_KEYS:
             value = limits[key]
             with self.subTest(key=key, value=value):
                 self.assertIsInstance(value, int)
-                self.assertRegex(self.doc, rf"\b{value}\b", f"{key}={value} missing from DIRECTIVES.md")
+                self.assertRegex(
+                    self.doc,
+                    LIMIT_PATTERNS[key].format(value=value),
+                    f"{key}={value} missing from DIRECTIVES.md",
+                )
 
     def test_host_and_listing_caps_appear_in_the_doc(self):
         for cap in HOST_CAPS + LISTING_CAPS:
@@ -82,7 +116,7 @@ class DirectivesDocTests(unittest.TestCase):
         # The runtime contract test (interaction.test.mjs) parses these examples
         # through the real validator; here we only require their presence so a
         # doc edit cannot silently drop one.
-        for kind in ("choice", "flow", "chart", "interview", "quiz", "table", "map"):
+        for kind in self.contract["kinds"]:
             with self.subTest(kind=kind):
                 line = next(
                     (s for s in self.doc.split("\n") if s.startswith("::ui{") and f'kind="{kind}"' in s),

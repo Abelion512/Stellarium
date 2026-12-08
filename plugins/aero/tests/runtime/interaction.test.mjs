@@ -277,11 +277,11 @@ test('published catalog, contract and model examples agree', () => {
   assert.equal(Object.isFrozen(catalog), true)
   // One validated example per kind lives in DIRECTIVES.md (the slim skill keeps
   // only the selection table; the examples moved with the limit tables).
-  for (const kind of ['choice', 'flow', 'chart', 'interview', 'quiz', 'table', 'map']) {
+  for (const kind of Object.keys(contract.kinds)) {
     const line = directives.split('\n').find(s => s.startsWith('::ui{') && s.includes('kind="' + kind + '"'))
     assert.ok(line, kind)
     const attrs = Object.fromEntries([...line.matchAll(/(\w+)="([^"]*)"/g)].map(m => [m[1], m[2]]))
-    assert.equal(normalize(attrs).error, undefined)
+    assert.equal(normalize(attrs)?.error, undefined)
     assert.ok(line.slice(5, -1).length <= 2048)
   }
 })

@@ -71,6 +71,16 @@ One fenced `listing` block with a JSON array for two or more products
 
 One valid example per kind (used by the runtime contract test):
 
+::ui{version="1" id="ex-wizard-01" kind="wizard" title="Getting started" steps="Open the guide|Follow the steps|Check the result"}
+
+::ui{version="1" id="ex-status-01" kind="status" title="Release gate" items="Hook:pass|Tests:blocked"}
+
+::ui{version="1" id="ex-trace-01" kind="trace" title="Why this result" steps="Input received|Evidence checked|Decision made"}
+
+::ui{version="1" id="ex-compare-01" kind="compare" title="Option comparison" left="Fast|Simple" right="Thorough|Detailed" pick="left"}
+
+::ui{version="1" id="ex-form-01" kind="form" title="Your details" fields="Name|Notes" submit="Send"}
+
 ::ui{version="1" id="ex-choice-01" kind="choice" title="How should we explore this?" options="See the process|Try an example|Compare the data" multiple="true"}
 
 ::ui{version="1" id="ex-flow-01" kind="flow" title="How a card appears" nodes="Model|Validator|Renderer" details="Choose a supported representation|Reject malformed data|Show native controls"}

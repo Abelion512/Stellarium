@@ -269,6 +269,64 @@ class PluginContractExtensionTests(unittest.TestCase):
             write_catalog(root, [{"id": "alpha", "path": "plugins/alpha"}])
             self.assertEqual(validate(root), [])
 
+    def test_skill_mentioned_but_not_registered_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plugin = write_plugin(root)
+            (plugin / "__init__.py").write_text(
+                "# alpha-skill is mentioned here but not registered\n"
+                'NOTE = "alpha-skill"\n'
+                "\n"
+                "def register(ctx):\n"
+                "    ctx.register_skill('other-skill', __import__('pathlib').Path(__file__).parent / 'SKILL.md')\n",
+                encoding="utf-8",
+            )
+            write_catalog(root, [{"id": "alpha", "path": "plugins/alpha"}])
+            errors = validate(root)
+            self.assertTrue(any("not registered" in error for error in errors), errors)
+
+    def test_pyyaml_dependency_imported_as_yaml_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plugin = write_plugin(root)
+            (plugin / "plugin.yaml").write_text(
+                'name: alpha\ndescription: "Synthetic plugin."\nversion: 0.1.0\n'
+                "python_dependencies:\n  - PyYAML\n",
+                encoding="utf-8",
+            )
+            (plugin / "helper.py").write_text("import yaml\n", encoding="utf-8")
+            write_catalog(root, [{"id": "alpha", "path": "plugins/alpha"}])
+            self.assertEqual(validate(root), [])
+
+    def test_pillow_dependency_imported_as_pil_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plugin = write_plugin(root)
+            (plugin / "plugin.yaml").write_text(
+                'name: alpha\ndescription: "Synthetic plugin."\nversion: 0.1.0\n'
+                "python_dependencies:\n  - Pillow\n",
+                encoding="utf-8",
+            )
+            (plugin / "helper.py").write_text("from PIL import Image\n", encoding="utf-8")
+            write_catalog(root, [{"id": "alpha", "path": "plugins/alpha"}])
+            self.assertEqual(validate(root), [])
+
+    def test_test_only_import_does_not_justify_runtime_dependency(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plugin = write_plugin(root)
+            (plugin / "plugin.yaml").write_text(
+                'name: alpha\ndescription: "Synthetic plugin."\nversion: 0.1.0\n'
+                "python_dependencies:\n  - requests\n",
+                encoding="utf-8",
+            )
+            (plugin / "tests" / "test_behavior.py").write_text(
+                "import requests\n\ndef test_ok():\n    assert requests\n", encoding="utf-8"
+            )
+            write_catalog(root, [{"id": "alpha", "path": "plugins/alpha"}])
+            errors = validate(root)
+            self.assertTrue(any("never imported" in error for error in errors), errors)
+
 
 if __name__ == "__main__":
     unittest.main()

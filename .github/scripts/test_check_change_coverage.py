@@ -61,6 +61,37 @@ def test_ts_fixture_change_passes():
     assert violations(["plugins/aero/fixtures/transcript-directives.ts"], []) == []
 
 
-def test_no_doc_needed_label_overrides():
+def test_no_doc_needed_label_does_not_waive_tests():
     files = ["plugins/aero/runtime/engine.py"]
+    problems = violations(files, ["no-doc-needed"])
+    assert len(problems) == 1
+    assert "tests" in problems[0]
+    assert "no-doc-needed" not in problems[0]
+
+
+def test_no_doc_needed_label_waives_only_docs():
+    files = [
+        "plugins/aero/runtime/engine.py",
+        "plugins/aero/tests/test_engine.py",
+    ]
     assert violations(files, ["no-doc-needed"]) == []
+
+
+def test_plugin_local_e2e_counts():
+    files = [
+        "plugins/aero/runtime/engine.py",
+        "plugins/aero/e2e/test_x.py",
+        "plugins/aero/docs/USAGE.md",
+    ]
+    assert violations(files, []) == []
+
+
+def test_root_e2e_for_other_plugin_does_not_count():
+    files = [
+        "plugins/aero/runtime/engine.py",
+        "e2e/nebula.spec.mjs",
+        "plugins/aero/docs/USAGE.md",
+    ]
+    problems = violations(files, [])
+    assert len(problems) == 1
+    assert "tests" in problems[0]

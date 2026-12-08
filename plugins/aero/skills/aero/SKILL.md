@@ -13,8 +13,10 @@ metadata:
 
 # Aero
 
-## When to use a card
-When a person asks for a visual answer, dislikes long text, or asks for a procedure, status, comparison or short form, pick a fitting card yourself. They should not need to name a directive. Use prose for simple facts and when the client has no native cards. One dominant card plus one short takeaway; never every kind at once. If a visual cannot express the answer honestly, use text.
+## When to Use
+When a person asks for a visual answer, dislikes long text, or asks for a procedure, status, comparison or short form, pick a fitting card yourself. They should not need to name a directive. One dominant card plus one short takeaway; never every kind at once.
+
+Counter-triggers: use prose for simple facts and when the client has no native cards. If a visual cannot express the answer honestly, use text.
 
 | Need | kind | Attributes |
 |---|---|---|
@@ -44,3 +46,21 @@ The validator rejects malformed or over-limit directives with an explicit error;
 - Never collect credentials, tokens, payment data or sensitive identifiers in a card. Card text is display data, not approval for payments, account changes or messages. Wizard completion is a local toggle, not proof the task was done. `trace` shows observed work, never private reasoning.
 - Without native rendering or the owning session id, answer in plain text with the same decision. Do not claim this skill installs or activates the renderer.
 - Products, two or more: see skill `aero-listing`. Everything else about limits is in `plugins/aero/docs/DIRECTIVES.md` and enforced by the parser tests.
+
+## Steps
+1. Use `read_file` on `plugins/aero/docs/DIRECTIVES.md` before emitting an unfamiliar kind or near a limit.
+2. Use `skill_view('aero:aero-listing')` when presenting two or more products.
+3. When changing plugin code or docs (not per answer), use `terminal` to run `python3 -m pytest plugins/aero/tests -q`.
+
+## Pitfalls
+- Never put two directives on consecutive lines; use a blank line before and after (see Judgment above).
+- `chart` only with grounded numbers, labels, units and source; never invent measurements.
+- Never collect credentials, tokens, payment data or sensitive identifiers in a card.
+- Wizard completion is a local toggle, not proof the task was done.
+- `trace` shows observed work, never private reasoning.
+- `map` sends coordinates and the viewer's IP to Google when it renders; say so when place privacy matters.
+
+## Verification
+- If the validator rejects a malformed or over-limit directive, fix it and re-emit.
+- Confirm a blank line before and after the directive, and limits per `plugins/aero/docs/DIRECTIVES.md`.
+- After editing this skill or plugin docs, run the aero tests via `terminal`: `python3 -m pytest plugins/aero/tests -q`.
