@@ -24,10 +24,12 @@ home rather than assuming `~/.hermes`. Confirm Aero is enabled and the skill is
 loaded in a new session, then confirm a directive renders as a card. A 200 file
 response alone is not proof. This PR does not install or activate a user's host.
 
-Supported SDK contract: `TranscriptDirectiveProps.sessionId` and
-`host.composer.submit(sessionId, text): boolean`, from core `9a85916c87d56c2ca00b02fad8918f93ef1816e9`
-copied as a parser fixture (see `fixtures/README.md`); Aero CI does not check
-out that core. Missing owner refuses sends;
+Supported SDK contract: `TranscriptDirectiveProps.sessionId`, declared in the
+parser fixture copied from core `9a85916c87d56c2ca00b02fad8918f93ef1816e9`
+(see `fixtures/README.md`), and `host.composer.submit(sessionId, text): boolean`,
+the host SDK bridge. The fixture does not cover the composer bridge; the test
+harness fakes it, so composer-API drift is not caught by the fixture. Aero CI
+does not check out that core. Missing owner refuses sends;
 it never falls back to the focused chat. Older hosts can display cards but may
 lack the safe action bridge. No claim of universal older-host compatibility.
 
@@ -108,8 +110,8 @@ explicit choice submit. A picture alone is not evidence of better comprehension.
 Reference observations, sanitized improvement records and patch templates live in [the experiment guide](../../experiments/intelligent-ui-reference/README.md). The [manual contributor skill](../../.plugins/intelligent-ui-reference/SKILL.md) does not change runtime registration. These are pending UI references, not new accepted Aero behavior.
 
 
-## Photo card candidate
+## Photo cards
 
-`visualcard` and `visualcards` add image-above-title cards and a photo/source-only viewport viewer while preserving all eight `ui` kinds. New authored source lives in `desktop/src/`; `aero-baseline.js` preserves the preceding renderer byte-for-byte. `desktop/plugin.js` is the reproducible bundle: from `tests/runtime`, run `npm ci`, then `npm run build:plugin`. Tests verify the committed bundle matches this source. Install only one Aero plugin instance.
+`visualcard` and `visualcards` add image-above-title cards while preserving all twelve `ui` kinds. Image clicks open a photo/source-only viewer; title and body clicks open a detail dialog; the image itself loads only after its load button is pressed. New authored source lives in `desktop/src/`. `desktop/plugin.js` is the reproducible bundle: from `tests/runtime`, run `npm ci`, then `npm run build:plugin`. Tests verify the committed bundle matches this source. Install only one Aero plugin instance.
 
 Photos load from validated HTTPS URLs with no referrer. This is external media loading, unlike the original text-only `ui` contract. It does not fetch price/availability/place data or supply a map. Both fixture cards explicitly use the same family illustration, not verified variant photos. Prices remain unverified. See [photo verification and remaining gaps](docs/PHOTO-VERIFICATION.md).

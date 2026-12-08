@@ -23,9 +23,9 @@ No provider keys, host credentials, live chat or installation changes are needed
 - Python: 16 contract tests defined across `tests/test_directive_contract.py`
   (10) and `tests/test_listing_contract.py` (6), including exact balanced
   directive output and invalid-title refusal controls.
-- React 19 DOM: 47 interaction tests defined in
+- React 19 DOM: 45 interaction tests defined in
   `tests/runtime/interaction.test.mjs` plus 7 photo tests in
-  `photo.test.mjs`; zero skips in the last recorded run. Actual component code is compiled by
+  `photo.test.mjs` (52 total, matching the `npm test` count); zero skips in the last recorded run. Actual component code is compiled by
   esbuild; the SDK bridge is a named fake. Exact edited form values and the full
   submitted payload are asserted after real input events. A 240-character
   overflow refuses delivery.
