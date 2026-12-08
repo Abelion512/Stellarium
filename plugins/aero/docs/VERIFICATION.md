@@ -20,9 +20,12 @@ No provider keys, host credentials, live chat or installation changes are needed
 
 ## Deterministic results
 
-- Python: 6 contract/serialization tests passed, including exact balanced directive
-  output and invalid-title refusal controls.
-- React 19 DOM: 13 tests passed, zero skips. Actual component code is compiled by
+- Python: 16 contract tests defined across `tests/test_directive_contract.py`
+  (10) and `tests/test_listing_contract.py` (6), including exact balanced
+  directive output and invalid-title refusal controls.
+- React 19 DOM: 45 interaction tests defined in
+  `tests/runtime/interaction.test.mjs` plus 7 photo tests in
+  `photo.test.mjs` (52 total, matching the `npm test` count); zero skips in the last recorded run. Actual component code is compiled by
   esbuild; the SDK bridge is a named fake. Exact edited form values and the full
   submitted payload are asserted after real input events. A 240-character
   overflow refuses delivery.
@@ -48,7 +51,7 @@ malformed storage, unsupported version/kind, streaming, text injection and cappe
 values are negative controls. This tests behavior, not model selection.
 
 - Full Aero + Nebula regression run on supported Python 3.14: 442 passed,
-  8 runtime-dependent skips. This includes the 6 Aero contract tests above.
+  8 runtime-dependent skips. This includes the Aero contract tests above.
 
 ## Map browser harness (network-dependent, not in `npm test`)
 

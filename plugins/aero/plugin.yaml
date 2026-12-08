@@ -1,5 +1,5 @@
 name: aero
-description: "Native visual-learning cards (wizard, status, trace, compare, form, choice, flow, chart, interview, quiz) plus bounded photo cards rendered inline in Hermes Desktop and WebApp transcripts."
+description: "Native visual-learning cards (wizard, status, trace, compare, form, choice, flow, chart, interview, quiz, table, map) plus bounded photo cards rendered inline in Hermes Desktop and WebApp transcripts."
 version: 0.4.0
 author: Abelion
 kind: standalone

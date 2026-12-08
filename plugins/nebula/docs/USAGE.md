@@ -4,13 +4,18 @@ This documents the current repository implementation, not a published release or
 
 The short session prompt note is registered with `register_system_prompt_section`. Four bundled skills are registered through native `ctx.register_skill`: `nebula:privacy-mask-placeholders` and `nebula:redacted-output-handling` (runtime placeholder and held-output handling), plus `nebula:nebula-plugin-setup` (install, enable, rollback, disable) and `nebula:nebula-plugin-debug` (reproduce and root-cause guard failures). All resolve in `skills_list`, `skill_view`, and the new session's `<available_skills>` index while this plugin is enabled. These are native Hermes tools, not new tools implemented here. Older hosts without `register_skill` skip these skills; without the prompt-section API they also skip that note. README alone is not automatically read. Disabled/unloaded plugins do not advertise their registered skills.
 
+Configuration: `plugin.yaml` declares `redact_pii: true` under host config
+metadata; no nebula Python code reads a `redact_pii` key. Required mode is
+selected by the host `security.require_privacy_guard` setting (see README),
+not by that manifest key.
+
 Follow [README](../README.md) for the matching local core patch, disposable-profile config, tests, rollback and limits. The model uses exact opaque tokens, not original secrets. Only the documented local path tool slots restore PATH. A capacity denial can need a fresh session or smaller local input; media, foreign-token or unsupported-route denials need the input/route corrected. Never bypass denial by switching to an unguarded provider.
 
 Do not infer a live login cookie from any generic process session ID. Cookie protection is limited to recognized structural/header forms. The skill is advice; mandatory core enforcement is separate. No passwords, cookies, map values or real account identifiers belong in documentation or skills.
 
 ## Status: desired, implemented, proven
 
-The pinned-core E2E is [`../e2e/test_privacy_wire.py`](../e2e/test_privacy_wire.py). CI runs it against the exact fork SHA in the repository workflow; it does not certify unmodified stock Hermes. Local instructions are in [`../e2e/README.md`](../e2e/README.md).
+The pinned-core E2E is [`../e2e/test_privacy_wire.py`](../e2e/test_privacy_wire.py), plus [`../e2e/test_angle_placeholder_wire.py`](../e2e/test_angle_placeholder_wire.py) for angle-placeholder forms. CI runs it against the exact fork SHA in the repository workflow; it does not certify unmodified stock Hermes. Local instructions are in [`../e2e/README.md`](../e2e/README.md).
 
 Plugin skill coverage is documented in [`PLUGIN_SKILLS.md`](PLUGIN_SKILLS.md). Ideas and features are tracked in [`PLUGIN_IDEAS.md`](PLUGIN_IDEAS.md).
 

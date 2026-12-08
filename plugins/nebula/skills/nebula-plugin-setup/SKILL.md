@@ -48,8 +48,10 @@ plugins:
 ```
 
 Masking and held-output handling start with the process; nothing is denied,
-no behavior is mandatory. This is safe to flip on for daily hosts even
-before a pinned commit.
+no behavior is mandatory. Optional mode is not a daily-use guarantee:
+do not enable it for daily use based only on unit-test counts (see the
+plugin README), and auxiliary/title calls stay unguarded without the
+pinned core.
 
 ## Require (Tahap B: required policy)
 
@@ -64,10 +66,12 @@ security:
   privacy_guard_plugin: nebula
 ```
 
-Older hosts without the pinned core raise at startup instead of silently
-masking — read the error, do not disable the guard to hide a migration or
-test failure. Keep `nebula` as the owner guard (the rolling config may
-still contain legacy `pii-mask-abelion` names; verify which ID owns the
+Older hosts without `hold_stream` support fail registration instead of
+silently masking. Hosts without the pinned required core still register in
+optional mode but log a warning that auxiliary/title calls are unguarded —
+read the warning, do not disable the guard to hide a migration or test
+failure. Keep `nebula` as the owner guard (the rolling config may
+still contain legacy `pii_mask_abelion` names; verify which ID owns the
 required policy before restart).
 
 ## Disable and Roll Back
