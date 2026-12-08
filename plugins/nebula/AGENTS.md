@@ -10,7 +10,7 @@ Plugin-specific guide. Repo-wide rules (PRs, CI, adding plugins) live in [the ro
 - `_credentials.py` — field-name + vendor-prefix secret detection.
 - `_patterns.py` — shared prose parenthetical credential patterns.
 - `skills/` — four registered skills: `privacy-mask-placeholders`, `redacted-output-handling`, `nebula-plugin-setup`, `nebula-plugin-debug`.
-- `docs/` — `USAGE.md`, `VALIDATION.md`.
+- `docs/` — `USAGE.md`, `VALIDATION.md`, `PLUGIN_IDEAS.md`, `PLUGIN_SKILLS.md`.
 - `tests/` — standalone plugin tests.
 - `e2e/` — real-host E2E with loopback provider.
 - `validation/` — historical imported adversarial matrix; legacy evidence only, not current CI passes.
@@ -91,7 +91,7 @@ Restart the process and start a new session.
 
 - Plugin renamed from `pii_mask_abelion` to `nebula` during the monorepo refactor.
 - Round-trip test pattern `abelion -> username -> abelion` is readable by design so mask/restore success is verifiable.
-- All verification uses local model inference; test prompts do not go to cloud providers.
+- All verification is local and synthetic (unit tests plus a loopback fake provider in E2E); test prompts do not go to cloud providers.
 - No transformer dependency; standalone tests run without `agent.redact`, and restore behavior is monkeypatched in tests.
 - Title reference doc defines internal tiers; do not reuse external model names as capability labels.
 
@@ -100,4 +100,3 @@ Restart the process and start a new session.
 - `test_pathological_inputs_do_not_blow_up` threshold may need a hardware-adjusted bound.
 - E2E blocked when `HERMES_PYTHON` is missing or the commit does not match.
 - Opencode activation issues are not required for plugin tests.
-- `AGENTS.md` was pending manual creation; this file covers that.

@@ -116,7 +116,7 @@ def _check_python_dependencies(plugin_dir: Path, manifest: dict | None, errors: 
 
 
 VENDOR_IMPORT_RE = re.compile(
-    r"^\s*(?:from|import)\s+[\w.]*9router|require\(['\"][^'\"]*9router|from\s+['\"][^'\"]*9router",
+    r"(?:^\s*(?:from|import)\s+[\w.]*9router|require\(['\"][^'\"]*9router|from\s+['\"][^'\"]*9router)",
     re.M,
 )
 

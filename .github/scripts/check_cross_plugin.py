@@ -13,10 +13,10 @@ Exit 0 on pass or skip, 1 on violations.
 """
 from __future__ import annotations
 
-import os
 import re
-import subprocess
 import sys
+
+from _pr_diff import read_changed_files, read_labels, report
 
 PLUGIN_RE = re.compile(r"^plugins/(?P<id>[^/]+)/")
 
@@ -37,35 +37,12 @@ def violations(changed_files, labels):
     ]
 
 
-def _changed_files(base_sha):
-    diff = subprocess.run(
-        ["git", "diff", "--name-only", f"{base_sha}...HEAD"],
-        check=True, capture_output=True, text=True,
-    )
-    return diff.stdout.splitlines()
-
-
 def main(argv):
-    labels = []
-    if "--labels" in argv:
-        labels = [l.strip() for l in argv[argv.index("--labels") + 1].split(",") if l.strip()]
-    else:
-        labels = [l.strip() for l in os.environ.get("PR_LABELS", "").split(",") if l.strip()]
-    if not sys.stdin.isatty():
-        files = [l.strip() for l in sys.stdin if l.strip()]
-    else:
-        base_sha = os.environ.get("PR_BASE_SHA", "")
-        if not base_sha:
-            print("check_cross_plugin: no PR_BASE_SHA; skipping (not a PR context)")
-            return 0
-        files = _changed_files(base_sha)
-    problems = violations(files, labels)
-    if problems:
-        for problem in problems:
-            print(f"cross-plugin: {problem}")
-        return 1
-    print("cross-plugin: ok")
-    return 0
+    labels = read_labels(argv)
+    files = read_changed_files("check_cross_plugin")
+    if files is None:
+        return 0
+    return report("check_cross_plugin", violations(files, labels), "ok")
 
 
 if __name__ == "__main__":
