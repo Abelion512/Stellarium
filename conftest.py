@@ -7,7 +7,11 @@ empty suite; this hook turns it into a failure.
 """
 from __future__ import annotations
 
-import pytest
+import importlib
+
+# Loaded only by pytest; importlib keeps pylint (which runs without test deps)
+# from reporting import-error on a module it cannot see.
+pytest = importlib.import_module("pytest")
 
 
 @pytest.hookimpl(hookwrapper=True)

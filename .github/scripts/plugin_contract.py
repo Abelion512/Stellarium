@@ -115,9 +115,10 @@ def _check_python_dependencies(plugin_dir: Path, manifest: dict | None, errors: 
             )
 
 
-VENDOR_IMPORT_RE = re.compile(
-    r"(?:^\s*(?:from|import)\s+[\w.]*9router|require\(['\"][^'\"]*9router|from\s+['\"][^'\"]*9router)",
-    re.M,
+VENDOR_IMPORT_RES = (
+    re.compile(r"^\s*(?:from|import)\s+[\w.]*9router", re.M),
+    re.compile(r"require\(['\"][^'\"]*9router"),
+    re.compile(r"from\s+['\"][^'\"]*9router"),
 )
 
 
@@ -137,7 +138,7 @@ def _check_no_vendored_router(plugin_dir: Path, errors: list[str]) -> None:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        if VENDOR_IMPORT_RE.search(text):
+        if any(pattern.search(text) for pattern in VENDOR_IMPORT_RES):
             errors.append(f"{path}: importing vendored decolua/9router code is banned in plugins")
 
 
