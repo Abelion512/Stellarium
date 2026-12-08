@@ -9,6 +9,7 @@ Keep this list aligned with `hermes.json`. Each row states the stable id, the so
 | Plugin name | Id | Source | Responsibility |
 |---|---|---|---|
 | Nebula | `nebula` | `plugins/nebula/` | Privacy Guard: session-bound request/tool masking and held output redaction |
+| Aero | `aero` | `plugins/aero/` | Native interactive transcript cards (twelve `ui` kinds plus bounded photo cards) in Hermes Desktop/WebApp |
 
 ## Stellarium — full celestial reference
 

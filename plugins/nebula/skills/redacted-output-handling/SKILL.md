@@ -1,6 +1,6 @@
 ---
 name: redacted-output-handling
-description: Handle responses passed through output credential redaction.
+description: Handle responses passed through credential redaction.
 version: 0.1.0
 platforms: [linux, macos, windows]
 metadata:
@@ -12,8 +12,9 @@ metadata:
 
 Privacy Guard (nebula) redacts credential-shaped material from the
 AI final response through transform_llm_output with hold_stream requested.
-When the mapping guard is loaded, this plugin yields to that guard. The
-mandatory core output policy is owned by nebula, not this plugin. This skill is how to treat redacted replies and denials.
+Nebula itself registers this held `transform_llm_output` redaction; the
+matching pinned core owns the mandatory output policy in required mode.
+This skill is how to treat redacted replies and denials.
 
 ## When to Use
 
