@@ -149,7 +149,7 @@ is not interactive-map parity with the GPT/Gemini references (no place
 side panel with photos, hours or Directions/Website/Call actions).
 Checked against the live OSM Tile Usage Policy
 (operations.osmfoundation.org/policies/tiles/): within this bounded
-demonstration (9 tiles per map, no bulk download or prefetch) the static
+demonstration (9 tiles per map, no bulk download or prefetch) the static-tile fallback
 map follows every MUST - correct HTTPS tile URL template, visible
 attribution with the copyright link, browser-default User-Agent and
 Referer (tile images carry no referrerPolicy, unlike card images), and
