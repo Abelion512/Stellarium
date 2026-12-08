@@ -28,6 +28,18 @@ OpenStreetMap pan/zoom view (drag or wheel/buttons, labeled pins,
 renderer-built tiles, no Google request). If an embed does not appear, the
 card note points to that link and the "Peta statis" fallback.
 
+## Registration, configuration and state
+
+- Python (`__init__.py`) registers the bundled `aero` skill only. The desktop
+  entry (`desktop/src/index.mjs`) registers the `ui`, `visualcard` and
+  `visualcards` transcript directives. Fenced `listing` blocks are rendered
+  by the host, not by Aero.
+- Configuration: none. `plugin.yaml` declares `config: {}` and no plugin code
+  reads config keys.
+- State: only wizard completion persists, scoped per owning chat/card.
+  Choice sent-state, form values and flow/chart/interview/quiz/table/map
+  exploration stay in memory for the mounted card.
+
 See the [catalog and installation](../README.md),
 [model authoring guidance](../skills/aero/SKILL.md),
 [design and sources](DESIGN.md) and [verification limits](VERIFICATION.md).

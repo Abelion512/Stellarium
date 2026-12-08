@@ -8,7 +8,8 @@ the user does not need to type directive syntax. No iframe except the map card's
 
 Aero has two halves. Install the plugin package with the host's normal plugin
 management so `skills/aero/SKILL.md` is discoverable. The existing repository
-updater syncs Nebula only; it does not install Aero. For the native renderer,
+updater syncs every plugin listed in `hermes.json`, Aero included; the desktop
+renderer link below is a separate step the updater does not perform. For the native renderer,
 link this package's `desktop/` directory into the intended profile's
 `desktop-plugins/aero` directory, then reload that host. For a default profile,
 from this package directory:
@@ -24,8 +25,9 @@ loaded in a new session, then confirm a directive renders as a card. A 200 file
 response alone is not proof. This PR does not install or activate a user's host.
 
 Supported SDK contract: `TranscriptDirectiveProps.sessionId` and
-`host.composer.submit(sessionId, text): boolean`, as pinned by repository CI to
-core `9a85916c87d56c2ca00b02fad8918f93ef1816e9`. Missing owner refuses sends;
+`host.composer.submit(sessionId, text): boolean`, from core `9a85916c87d56c2ca00b02fad8918f93ef1816e9`
+copied as a parser fixture (see `fixtures/README.md`); Aero CI does not check
+out that core. Missing owner refuses sends;
 it never falls back to the focused chat. Older hosts can display cards but may
 lack the safe action bridge. No claim of universal older-host compatibility.
 
@@ -45,6 +47,10 @@ convention, not a parser restriction.
 | choice | title, options="A\|B", multiple="true" | single/multi-choice, optional note, explicit submit |
 | flow | title, nodes="A\|B", details="Why A\|Why B" | clickable visual sequence and local explanation |
 | chart | title, labels="A\|B", values="12\|8", unit, source | proportional bars, focus and equivalent table |
+| interview | title, groups, g1_options="A\|B", submit | 1-4 radio groups in one card, submit sends the picked answers |
+| quiz | title, questions, q1_options, q1_answer, q1_explain | 1-5 single-answer questions, local scoring and explanations |
+| table | title, columns="A\|B", rows="1;2\|3;4" | headered data table; scrolls horizontally when wider than the pane |
+| map | title, places="Name;lat;lon\|..." | one keyless Google Maps embed per place, interactive OSM fallback |
 
 ```text
 ::ui{version="1" id="review-01" kind="wizard" title="Next steps" steps="Review evidence|Choose an option|Confirm"}
@@ -63,7 +69,10 @@ acceptance is not proof that a model completed the requested action. Local
 wizard toggles are not proof that the underlying work happened. The original `ui` kinds have no direct
 network access, secrets, arbitrary JS or general UI tree language. The separate photo directives load external HTTPS media as described below. Map card: the default view embeds one keyless Google Maps iframe per place, so place coordinates and the viewer IP go to Google when the card renders (the legacy `output=embed` endpoint is undocumented and may change); each place has a "Buka di Google Maps" link, and the "Peta statis" toggle switches to an interactive OpenStreetMap pan/zoom view with 9 renderer-built tiles and no Google request. See `network_note` in `docs/directive-contract.json` and the map contract in `docs/USAGE.md`. New data-rich kinds
 normalize into a validated typed record before rendering; actions still use
-the existing short text composer bridge, not a typed host event API.
+the existing short text composer bridge, not a typed host event API. Fenced
+`listing` blocks for product comparisons are rendered by the host's native
+listing renderer, not by Aero; the bundled skill teaches when to emit them
+and Aero registers no `listing` directive.
 
 ## Verification
 
