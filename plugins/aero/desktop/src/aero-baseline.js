@@ -1,5 +1,5 @@
 /**
- * aero — native transcript cards rendered inline in the
+ * aero — Intelligent UI: native transcript cards rendered inline in the
  * WebApp/Desktop transcript via the plugin transcript-directive area.
  *
  * Install: symlink the `desktop/` folder into
