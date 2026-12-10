@@ -116,3 +116,51 @@ def test_unusable_queue_path_never_raises_and_still_masks(tmp_path, monkeypatch)
     out = _request(g, 'mail a@b.test')
     assert 'a@b.test' not in str(out)
     assert review_queue.record(kind='PII', rule='email', value='x@y.test') is None
+
+
+def test_records_come_back_oldest_first():
+    g = Guard()
+    _request(g, 'mail a@b.test')
+    _request(g, 'mail c@d.test')
+    rows = review_queue.records()
+    assert len(rows) == 2
+    assert [row['span'] for row in rows] == ['a@b.test', 'c@d.test']
+
+
+def test_expired_records_are_purged():
+    g = Guard()
+    _request(g, 'mail a@b.test')
+    path = review_queue.queue_path()
+    rows = _records()
+    assert rows
+    for row in rows:
+        row['ts'] = '2020-01-01T00:00:00Z'
+    path.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
+    review_queue._STATE.path = None  # pylint: disable=protected-access
+    assert review_queue.purge_expired(3600) == len(rows)
+    assert review_queue.records() == []
+
+
+def test_fresh_records_survive_expiry():
+    g = Guard()
+    _request(g, 'mail a@b.test')
+    assert review_queue.purge_expired(3600) == 0
+    assert len(review_queue.records()) == 1
+
+
+def test_restore_puts_a_purged_record_back():
+    g = Guard()
+    _request(g, 'mail a@b.test')
+    row = review_queue.records()[0]
+    assert review_queue.purge(row['id']) == 1
+    assert review_queue.records() == []
+    assert review_queue.restore(row) is True
+    assert [item['id'] for item in review_queue.records()] == [row['id']]
+
+
+def test_restore_refuses_a_record_that_is_already_queued():
+    g = Guard()
+    _request(g, 'mail a@b.test')
+    row = review_queue.records()[0]
+    assert review_queue.restore(row) is True
+    assert len(review_queue.records()) == 1
