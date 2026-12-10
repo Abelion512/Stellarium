@@ -29,12 +29,35 @@ The plugin uses Hermes's supported `register_system_prompt_section` API to add a
 
 ## Behavior
 
-- Mapping stays in local process memory, per session, with random tokens. Restart/expiry loses restoration. No map is saved to disk.
+- Mapping stays in local process memory, per session, with random tokens. Restart/expiry loses restoration. The restoration map is never saved to disk.
+- Each masked candidate is also written once to a bounded local review queue so a person can confirm or reject it later. That queue is the only place this plugin writes sensitive text to disk; it is not a restoration map, no token resolves from it, and the session's records are purged when the session ends. See [review queue](#review-queue-human-in-the-loop).
 - Credentials never restore. CLI final may restore known exact PII/path tokens. API/gateway output does not restore them.
 - Only known PATH tokens in `read_file`, `write_file`, `patch`, `search_files` path slots can restore for local execution. Shell/terminal, URLs, outbound messages and masked delegate goals are blocked rather than interpolated. This can limit coding workflows; it is not transparent shell support.
 - Required mode checks main/aux model payloads, schemas, JSON tool arguments and tool-result replay. Main text/reasoning/interim replies are held until the final transform.
 - Recognized authentication-session material (header/storage cookie values, standalone JSESSIONID/sessionid assignments, JWT-shaped data) is denied before model delivery. Generic process session_id values are not proof of credentials. Tool definitions are documentation, not live cookie containers; recognized values are still redacted. Normal documentation mentioning cookies is allowed. Coverage is structural/header detection, not full cookie detection. JSON {"sessionid":"abc"}, prose user_session=abc logged_in=yes, bare name=value and unknown unlabelled opaque values can pass detection.
 - Images/audio/binary/unsupported objects are denied, not inspected by OCR. Unsupported provider transports deny in required mode. This plugin's guarded dispatch route is OpenAI SDK Chat Completions, not Responses/Codex, Anthropic/Bedrock/Gemini adapters or MoA. Native Anthropic/Gemini payloads are checked by the matching pinned core (see "Native route boundary"), not by this plugin's adapters.
+
+## Review queue (human in the loop)
+
+Every candidate the guard masks is recorded once, with the rule that fired, the
+span, one line of context (other candidates on that line are replaced by
+`[HG]`), the field name when the payload structure gave one, and the session
+nonce. The store is `$HERMES_HOME/nebula/review/queue.jsonl` — mode `0600` in a
+`0700` directory, at most 200 records and 512 KiB, one record per rule and
+value, values over 512 characters skipped. At a cap a new candidate is dropped,
+never written over an older one. `NEBULA_REVIEW_DIR` moves the queue.
+
+`review_queue.purge(id)` drops one record and `purge_session(nonce)` drops a
+session's records; the second runs from `on_session_end`. The write is best
+effort on the request path: an unreadable home, a full disk or an unusable
+`NEBULA_REVIEW_DIR` drops the record and the request is masked exactly as
+before, because the queue must never decide whether a request goes out.
+
+Nothing reads the queue yet. There is no UI and no verdict path in this
+revision, so a recorded candidate changes no masking decision. The queue holds
+raw values on disk by design, which is why it is bounded, owner-only and
+purged; it is a deliberate exception to the memory-only mapping above, and the
+only one.
 
 ## Limits and recovery
 
