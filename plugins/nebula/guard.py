@@ -15,6 +15,7 @@ import time
 from dataclasses import dataclass, field
 from urllib.parse import unquote
 from . import _credentials as cred
+from . import review_queue
 
 TOKEN = re.compile(r'<HG:[0-9a-f]{24}:[0-9a-f]{24}>')
 EMAIL = re.compile(r'(?<![\w.+-])[\w.+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}')
@@ -113,24 +114,25 @@ class Guard:
         return token
 
     def spans(self,text):
-        if len(text)>131_072:return [(0,len(text),'SECRET')]
+        if len(text)>131_072:return [(0,len(text),'SECRET','oversize_text')]
         spans=[]
-        def add(a,b,kind):
-            if a<b: spans.append((a,b,kind))
-        for pat in (cred.TOKEN_SHAPES,cred.TELEGRAM_TOKEN,cred.DISCORD_TOKEN,PEM):
-            for m in pat.finditer(text): add(*m.span(),'SECRET')
+        def add(a,b,kind,rule):
+            if a<b: spans.append((a,b,kind,rule))
+        for pat,rule in ((cred.TOKEN_SHAPES,'token_shape'),(cred.TELEGRAM_TOKEN,'telegram_token'),
+                         (cred.DISCORD_TOKEN,'discord_token'),(PEM,'pem_private_key')):
+            for m in pat.finditer(text): add(*m.span(),'SECRET',rule)
         # Hermes' native fixed-prefix detector: complete span, never its partial display mask.
         # A host that renames the symbol or changes its type degrades to local patterns only.
         try:
             from agent.redact import _PREFIX_RE
-            for m in _PREFIX_RE.finditer(text): add(*m.span(),'SECRET')
+            for m in _PREFIX_RE.finditer(text): add(*m.span(),'SECRET','native_prefix')
         except (ImportError, AttributeError): pass
         for m in re.finditer(r'--(?P<name>[A-Za-z][A-Za-z0-9_.%\-]{1,100})[ =](?P<value>"[^"\n]*"|\'[^\'\n]*\'|[^\s"\',;&<>{}\[\]()]+)',text):
             name=unquote(unquote(m["name"].lstrip("-")))
             if cred.classify_field(name) or name.lower() in AUTH_KEYS or LABEL.fullmatch(name):
                 a,b=m.span("value");v=m["value"]
                 if v[:1] in ("\"", "'"):a+=1;b-=1
-                add(a,b,"SECRET")
+                add(a,b,"SECRET",'cli_flag')
         # Match only field heads first. Greedy value matching on rejected URL
         # heads used to rescan the whole suffix once per `http:` (quadratic).
         heads=list(re.finditer(r'(?P<name>[A-Za-z][A-Za-z0-9_.%\-]{1,100})(?P<sep>["\']?\??[ \t]*(?:[:=]|%3[DdAa]|\t)[ \t]*)',text))
@@ -138,10 +140,11 @@ class Guard:
         for m in heads:
             name=unquote(unquote(m['name'])); kind=cred.classify_field(name)
             auth=name.lower() in AUTH_KEYS
-            if auth:kind='SECRET'
-            if not kind and re.search(r'(?i)(?:secret|credential)[_.-](?:blob|data|payload)$',name):kind='SECRET'
-            if not kind and LABEL.fullmatch(name):kind='PII'
-            if name.lower() in {'mongodb_uri','database_url','redis_url','connection_string'}:kind='SECRET'
+            rule='field_name'
+            if auth:kind='SECRET';rule='auth_header'
+            if not kind and re.search(r'(?i)(?:secret|credential)[_.-](?:blob|data|payload)$',name):kind='SECRET';rule='secret_blob'
+            if not kind and LABEL.fullmatch(name):kind='PII';rule='pii_label'
+            if name.lower() in {'mongodb_uri','database_url','redis_url','connection_string'}:kind='SECRET';rule='connection_string'
             if not kind:continue
             a=m.end();end=text.find('\n',a);end=len(text) if end<0 else end
             v=text[a:end]
@@ -166,18 +169,18 @@ class Guard:
                 if v.endswith('.') and LABEL.fullmatch(name):b-=1
             if not v or (not auth and cred._looks_like_reference(v)):continue
             if kind=='PII' and name.lower()=='email' and not EMAIL.fullmatch(text[a:b]):kind='SECRET'
-            add(a,b,kind)
-        for m in re.finditer(r'(?i)(?:\bcurl\s+[^\n]*?-u\s+|\bmysql\s+[^\n]*?-p)([^\s]+)',text):add(*m.span(1),'SECRET')
-        for m in re.finditer(r'(?i)\b(?:authorization\s*:\s*)?(?:bearer|basic)\s+([^\s\"\']+)',text): add(*m.span(1),'SECRET')
-        for m in COOKIE_HEADER.finditer(text):add(*m.span(),'SECRET')
+            add(a,b,kind,rule)
+        for m in re.finditer(r'(?i)(?:\bcurl\s+[^\n]*?-u\s+|\bmysql\s+[^\n]*?-p)([^\s]+)',text):add(*m.span(1),'SECRET','cli_user_password')
+        for m in re.finditer(r'(?i)\b(?:authorization\s*:\s*)?(?:bearer|basic)\s+([^\s\"\']+)',text): add(*m.span(1),'SECRET','auth_scheme')
+        for m in COOKIE_HEADER.finditer(text):add(*m.span(),'SECRET','cookie_header')
         for m in URL.finditer(text):
             at=m[0].rfind('@')
             if at>=0:
                 start=m.start()+m[0].find('://')+3
-                add(start,m.start()+at,'SECRET')
-        for pat,kind in [(EMAIL,'PII'),(PHONE,'PII'),(NUMBER,'PII')]:
+                add(start,m.start()+at,'SECRET','url_userinfo')
+        for pat,kind,rule in [(EMAIL,'PII','email'),(PHONE,'PII','phone'),(NUMBER,'PII','long_number')]:
             if pat is EMAIL and '@' not in text:continue
-            for m in pat.finditer(text): add(*m.span(),kind)
+            for m in pat.finditer(text): add(*m.span(),kind,rule)
         urls=[m.span() for m in URL.finditer(text)]
         if len(urls)>256:return [(0,len(text),'SECRET')]
         for m in PATH.finditer(text):
@@ -189,18 +192,41 @@ class Guard:
                 prose = re.match(r"\s*(?:please\b|then\b|and\b|ok\b|&&|\|\||[,(;\"\')\]{}]|<HG:)",tail)
                 diagnostic=re.search(r':\d+(?::\d+)?(?::)?$',m[0])
                 if tail.strip() and not prose and not diagnostic:
-                    add(m.start(),end,'SECRET')
+                    add(m.start(),end,'SECRET','path_spaced')
                 else:
                     path_end=m.end()
                     if diagnostic:path_end=m.start()+diagnostic.start()
-                    add(m.start(),path_end,'PATH')
+                    add(m.start(),path_end,'PATH','path')
         # Merge overlapping detections, but do not merge adjacent independent values.
+        # A merged span keeps the rule of the first detection that opened it.
         merged=[]
-        for a,b,k in sorted(spans):
+        for a,b,k,rule in sorted(spans):
             if merged and a<merged[-1][1]:
-                x,y,old=merged[-1];merged[-1]=(x,max(y,b),'SECRET' if 'SECRET' in (old,k) else old)
-            else: merged.append((a,b,k))
+                x,y,old,first=merged[-1];merged[-1]=(x,max(y,b),'SECRET' if 'SECRET' in (old,k) else old,first)
+            else: merged.append((a,b,k,rule))
         return merged
+
+    @staticmethod
+    def line_context(text,start,end,spans):
+        """One bounded line around a candidate, with the other candidates on it masked."""
+        line_start=text.rfind('\n',0,start)+1
+        line_end=text.find('\n',end)
+        if line_end<0:line_end=len(text)
+        parts=[];cursor=line_start
+        for a,b,_k,_r in spans:
+            if b<=line_start or a>=line_end:continue
+            if a<=start and b>=end:continue
+            left=max(a,line_start);right=min(b,line_end)
+            if left<cursor:continue
+            parts.append(text[cursor:left]);parts.append('[HG]');cursor=right
+        parts.append(text[cursor:line_end])
+        line=''.join(parts).strip()
+        if len(line)<=review_queue.MAX_CONTEXT:return line
+        offset=max(0,start-line_start)
+        begin=max(0,offset-review_queue.MAX_CONTEXT//2)
+        head='\u2026' if begin else ''
+        room=review_queue.MAX_CONTEXT-len(head)-1
+        return head+line[begin:begin+room]+'\u2026'
 
     def text(self,text,s):
         # Obfuscated sensitive labels are ambiguous by design: hide the whole value
@@ -241,12 +267,17 @@ class Guard:
         spans=self.spans(scan)
         if len(spans)>512:return MARKER
         clean=[]
-        for a,b,k in sorted(spans,key=lambda t:(t[0],-(t[1]-t[0]))):
+        for a,b,k,rule in sorted(spans,key=lambda t:(t[0],-(t[1]-t[0]))):
             if any(a==x and b==y and text[x:y] in s.entries for x,y in protected):continue
             if clean and a<clean[-1][1]:
-                x,y,old=clean[-1];clean[-1]=(x,max(y,b),'SECRET' if 'SECRET' in (old,k) else old)
-            else:clean.append((a,b,k))
-        for a,b,k in reversed(clean):
+                x,y,old,first=clean[-1];clean[-1]=(x,max(y,b),'SECRET' if 'SECRET' in (old,k) else old,first)
+            else:clean.append((a,b,k,rule))
+        # Record every candidate before masking: the reviewer needs the value and
+        # the line it came from, and both are gone from this text once replaced.
+        for a,b,k,rule in clean:
+            review_queue.record(kind=k,rule=rule,value=text[a:b],
+                                context=self.line_context(text,a,b,clean),session=s.nonce)
+        for a,b,k,_rule in reversed(clean):
             text=text[:a]+self.remember(s,text[a:b],k)+text[b:]
 
         # A sensitive value can occur more than once in a single message:
@@ -288,6 +319,7 @@ class Guard:
             # rewriting rather than silently changing transport controls.
             if key.lower() in AUTH_KEYS:
                 if obj in s.entries or not obj:return obj
+                review_queue.record(kind='SECRET',rule='auth_header',value=obj,field=key,session=s.nonce)
                 return self.remember(s,obj,'SECRET')
             # JSON text is still content. Walk decoded containers using the same
             # bounded policy as real objects, including name/value indirection.
@@ -305,7 +337,10 @@ class Guard:
                 except (ValueError,TypeError):return self.text(obj,s)
             if (kind:=cred.classify_field(key)) or LABEL.fullmatch(key) or key.lower() in {'mongodb_uri','database_url','redis_url','connection_string'}:
                 if obj in s.entries:return obj
-                if obj and not cred._looks_like_reference(obj):return self.remember(s,obj,kind or ('SECRET' if key.lower() in {'mongodb_uri','database_url','redis_url','connection_string'} else 'PII'))
+                if obj and not cred._looks_like_reference(obj):
+                    resolved=kind or ('SECRET' if key.lower() in {'mongodb_uri','database_url','redis_url','connection_string'} else 'PII')
+                    review_queue.record(kind=resolved,rule='field_key',value=obj,field=key,session=s.nonce)
+                    return self.remember(s,obj,resolved)
             return self.text(obj,s)
         if isinstance(obj,dict):
             if any(not isinstance(k,str) or self.spans(k) or _invisible_sensitive_name(k) for k in obj):
@@ -488,7 +523,10 @@ class Guard:
 
     def close(self,session_id='',**kwargs):
         try:
-            with self.lock:self.sessions.pop(session_id,None)
+            with self.lock:s=self.sessions.pop(session_id,None)
+            # The queue outlives the mapping only until the session ends: nothing
+            # is left on disk to review once the values can no longer be restored.
+            if s is not None:review_queue.purge_session(s.nonce)
         except Exception:
             pass  # teardown must never break the host session loop
 
