@@ -1,0 +1,7 @@
+# Non-stdlib modules a plugin may import outside tests/ and e2e/.
+# One module name per line, optionally followed by "# reason".
+# Anything else must come from the standard library or from the plugin's own
+# package. Add a line here only after the import really exists in the tree and
+# you can say where the module comes from at runtime.
+agent        # Hermes host SDK, injected by the runtime that loads the plugin
+websockets   # dev-only live smoke (plugins/aero/live), never imported at plugin load
