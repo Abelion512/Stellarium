@@ -20,6 +20,7 @@ directory so a suite run never touches a real home.
 
 from __future__ import annotations
 
+import calendar
 import hashlib
 import json
 import os
@@ -31,9 +32,11 @@ MAX_RECORDS = 200
 MAX_BYTES = 512 * 1024
 MAX_SPAN = 512
 MAX_CONTEXT = 200
+MAX_TTL_HOURS = 168
 DIR_MODE = 0o700
 FILE_MODE = 0o600
 ENV_DIR = "NEBULA_REVIEW_DIR"
+ENV_TTL = "NEBULA_REVIEW_TTL_HOURS"
 
 
 class _State:
@@ -199,3 +202,100 @@ def purge_session(session: str) -> int:
             return len(rows) - len(keep)
     except Exception:
         return 0
+
+
+def ttl_seconds() -> int:
+    """Record lifetime in seconds, from ``NEBULA_REVIEW_TTL_HOURS`` or one week."""
+    try:
+        hours = int(os.environ.get(ENV_TTL, MAX_TTL_HOURS))
+    except (TypeError, ValueError):
+        hours = MAX_TTL_HOURS
+    return max(0, hours) * 3600
+
+
+def _age(row: dict) -> float:
+    """Seconds since the record was written; 0.0 when its stamp is unusable."""
+    try:
+        stamp = calendar.timegm(time.strptime(str(row.get("ts", "")), "%Y-%m-%dT%H:%M:%SZ"))
+    except (TypeError, ValueError):
+        return 0.0
+    return max(0.0, time.time() - stamp)
+
+
+def records(limit: int | None = None) -> list[dict]:
+    """Queue rows in the order they were written, for the reader.
+
+    File order is insertion order because the file is append-only; sorting by
+    ``ts`` would reorder candidates written in the same second. A corrupt line
+    is skipped, never raised.
+    """
+    try:
+        rows = [row for row in _read(queue_path()) if row.get("id")]
+    except Exception:
+        return []
+    if limit is not None:
+        try:
+            rows = rows[: max(0, int(limit))]
+        except (TypeError, ValueError):
+            return []
+    return rows
+
+
+def purge_expired(ttl: int | None = None) -> int:
+    """Drop records older than the TTL; returns how many were removed.
+
+    This is what keeps a crash from leaving values on disk forever: step 1 only
+    purged on verdict and at session end.
+    """
+    try:
+        limit = ttl_seconds() if ttl is None else max(0, int(ttl))
+        if not limit:
+            return 0
+        with _STATE.lock:
+            path = queue_path()
+            rows = _read(path)
+            keep = [row for row in rows if _age(row) <= limit]
+            if len(keep) == len(rows):
+                return 0
+            _write(path, keep)
+            _STATE.path = None
+            return len(rows) - len(keep)
+    except Exception:
+        return 0
+
+
+def restore(row: dict) -> bool:
+    """Put a purged record back, for undo; the same caps and dedupe still apply."""
+    try:
+        if not isinstance(row, dict) or not row.get("id"):
+            return False
+        if not isinstance(row.get("span"), str):
+            return False
+        with _STATE.lock:
+            path = queue_path()
+            rows = _read(path)
+            if any(existing.get("id") == row.get("id") for existing in rows):
+                return True
+            if len(rows) >= MAX_RECORDS:
+                return False
+            line = json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n"
+            encoded = line.encode("utf-8")
+            try:
+                size = path.stat().st_size
+            except OSError:
+                size = 0
+            if size + len(encoded) > MAX_BYTES:
+                return False
+            path.parent.mkdir(parents=True, exist_ok=True, mode=DIR_MODE)
+            created = not path.exists()
+            handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, FILE_MODE)
+            try:
+                os.write(handle, encoded)
+            finally:
+                os.close(handle)
+            if created:
+                os.chmod(path, FILE_MODE)
+            _STATE.path = None
+            return True
+    except Exception:
+        return False
