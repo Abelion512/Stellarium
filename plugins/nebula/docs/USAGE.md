@@ -29,5 +29,6 @@ Plugin skill coverage is documented in [`PLUGIN_SKILLS.md`](PLUGIN_SKILLS.md). I
 | Public text without a private value stays unchanged | Yes | Yes (benign text) |
 | Keep case, typo, session-bound and destination limits | Per README | Not covered by an E2E |
 | Missing host symbols, missing payload fields, failed skill registration and broken middleware masking always fail closed (withheld or denied, never unmasked, never a host crash) | Yes (see README "Missing and failing inputs"; [tests](../tests/test_robustness.py)) | Not covered by an E2E |
+| Masked candidates are recorded once to a bounded local review queue (rule, span, one line of context, field, session), owner-only on disk, dropped at a cap, purged per verdict and at session end | Yes (`review_queue.py`; `NEBULA_REVIEW_DIR` moves it). Nothing reads the queue yet: no UI, no verdict path | No; [tests](../tests/test_review_queue.py) only, no E2E |
 
 Build or change this feature: edit the code, update this table, and change or add the matching test in the same commit. A behavior moves to "Proven" only when its E2E passes; a failing E2E stays failing and is listed here.
