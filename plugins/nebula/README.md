@@ -53,10 +53,15 @@ effort on the request path: an unreadable home, a full disk or an unusable
 `NEBULA_REVIEW_DIR` drops the record and the request is masked exactly as
 before, because the queue must never decide whether a request goes out.
 
-Nothing reads the queue yet. There is no UI and no verdict path in this
-revision, so a recorded candidate changes no masking decision. The queue holds
-raw values on disk by design, which is why it is bounded, owner-only and
-purged; it is a deliberate exception to the memory-only mapping above, and the
+`review_ui.py` is the reader: a card stack built from the standard library and
+served on loopback (default `127.0.0.1:8765`, `NEBULA_REVIEW_PORT` moves it).
+One candidate per screen with the matched span, one line of context, the rule as
+the system's guess and the hours it has left; swipe right means safe, swipe left
+means redact, and undo puts the last verdict back. A verdict purges the record.
+Records also expire: `NEBULA_REVIEW_TTL_HOURS` (default 168) drops them on the
+next read, so a crash cannot leave values on disk forever. The reader never
+touches masking, opens no public port and writes no verdict log; it is a
+deliberate exception to the memory-only mapping above, and with the queue the
 only one.
 
 ## Limits and recovery
