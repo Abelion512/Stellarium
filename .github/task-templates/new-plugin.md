@@ -106,8 +106,10 @@ Do not claim an E2E proves something it only skips.
 - Dependency mirror: if `plugin.yaml` lists `python_dependencies`, ship a
   `plugin-requirements.txt` that mirrors it line for line. CI fails on drift.
 - Host pins: any web-stack version in `tests/requirements-test.txt` must match the
-  pinned Hermes managed env, and be listed under `ignore:` in `.github/dependabot.yml`
-  so Dependabot does not move it.
+  pinned Hermes managed env. Python requirements are not currently monitored by
+  Dependabot; adding a Python ecosystem to `.github/dependabot.yml` requires
+  restoring intended `ignore:` rules for the host pins there so Dependabot does
+  not move them.
 - Secret scan: the repo-level `secret-scan` job already covers the whole tree; do not add per-plugin secret logic that weakens it.
 - If the plugin needs extra CI shape, add that shape in the shared workflow, not as a one-off script that only the author remembers.
 
