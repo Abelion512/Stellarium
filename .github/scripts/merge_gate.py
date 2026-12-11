@@ -58,6 +58,9 @@ EXPECTED_SOURCES = {
     "Analyze (actions)": ("workflow", (".github/workflows/codeql.yml",)),
     "Analyze (python)": ("workflow", (".github/workflows/codeql.yml",)),
     "e2e-detect": ("workflow", (".github/workflows/e2e.yml",)),
+    # aero-runtime.yml runs on every pull request (no paths filter), so it is
+    # always expected, unlike the matrix jobs below.
+    "aero-runtime": ("workflow", (".github/workflows/aero-runtime.yml",)),
     "label": ("workflow", (".github/workflows/labeler.yml",)),
     "build (3.11)": ("workflow", (".github/workflows/pylint.yml", ".github/workflows/python-package.yml")),
     "build (3.14)": ("workflow", (".github/workflows/pylint.yml", ".github/workflows/python-package.yml")),
@@ -67,6 +70,32 @@ EXPECTED_SOURCES = {
 }
 # Backwards-compatible alias for earlier review/test naming.
 EXPECTED_CHECKS = tuple(EXPECTED_SOURCES.keys())
+# Matrix jobs report one check per entry, named "<job> (<value>)", so they
+# cannot be exact EXPECTED_SOURCES entries. Require at least one trusted
+# check per prefix on non-docs changes instead (see evaluate).
+DYNAMIC_SOURCES = {
+    "plugin (plugins/": (CI,),
+    "Real Hermes E2E (": (".github/workflows/e2e.yml",),
+}
+# Mirrors the docs/Markdown/image case pattern that sets `relevant=0` in the
+# ci.yml detect job and the e2e.yml e2e-detect job.
+DOCS_ONLY_SUFFIXES = (".md", ".mdx", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp")
+
+
+def is_docs_only_change(path: str) -> bool:
+    return path.startswith("docs/") or path.endswith(DOCS_ONLY_SUFFIXES)
+
+
+def expected_source(name: str) -> tuple[str, object] | None:
+    source = EXPECTED_SOURCES.get(name)
+    if source is not None:
+        return source
+    for prefix, paths in DYNAMIC_SOURCES.items():
+        if name.startswith(prefix):
+            return ("workflow", paths)
+    return None
+
+
 THREADS_QUERY = """
 query($owner:String!,$name:String!,$number:Int!,$after:String){
   repository(owner:$owner,name:$name){pullRequest(number:$number){
@@ -268,7 +297,7 @@ def load_workflow_path(run_id: str, cache: dict[str, str]) -> str:
 def check_trusted(check: dict, cache: dict[str, str], workflows: dict[str, str] | None = None,
                   changed_files: frozenset[str] | set[str] = frozenset()) -> bool:
     name = str(check.get("name") or "")
-    source = EXPECTED_SOURCES.get(name)
+    source = expected_source(name)
     if source is None:
         return False
     kind, value = source
@@ -378,6 +407,18 @@ def evaluate(pr: dict, checks: list[dict], threads: list[dict], reviews: list[di
                      and check_trusted(item, trusted_cache, workflows, changed_files)
                      for item in matches):
             reasons.append("untrusted or unsuccessful check: " + expected)
+
+    # Matrix checks exist only when a non-docs change selects them, so an
+    # absent one means the job never ran. Require at least one trusted,
+    # successful check per prefix so deleting a matrix cannot green the gate.
+    if any(not is_docs_only_change(path) for path in changed_files):
+        for prefix in DYNAMIC_SOURCES:
+            matches = [item for item in checks
+                       if str(item.get("name") or "").startswith(prefix)]
+            if not any(item.get("status") == "completed" and conclusion_allowed(item)
+                       and check_trusted(item, trusted_cache, workflows, changed_files)
+                       for item in matches):
+                reasons.append("missing trusted check: " + prefix)
 
     for thread in threads:
         if thread.get("isResolved") is not True:
