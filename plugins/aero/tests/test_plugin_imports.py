@@ -328,6 +328,49 @@ def test_loose_file_directly_under_plugins_is_skipped(tmp_path):
     assert guard.violations(root) == []
 
 
+def test_relative_import_inside_the_plugin_passes(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "",
+        "plugins/aero/__init__.py": "",
+        "plugins/aero/sub/__init__.py": "",
+        "plugins/aero/sub/mod.py": "from .. import runtime\nfrom . import helper\n",
+    })
+    assert guard.violations(root) == []
+
+
+def test_relative_import_into_a_sibling_plugin_is_reported(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "",
+        "plugins/aero/__init__.py": "",
+        "plugins/aero/mod.py": "from ..nebula import _credentials\n",
+    })
+    found = guard.violations(root)
+    assert len(found) == 1
+    assert "'plugins.nebula'" in found[0]
+    assert "outside the aero package" in found[0]
+
+
+def test_relative_import_from_a_subpackage_to_a_sibling_plugin_is_reported(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "",
+        "plugins/aero/__init__.py": "",
+        "plugins/aero/sub/mod.py": "from ...nebula import _credentials\n",
+    })
+    found = guard.violations(root)
+    assert len(found) == 1
+    assert "'plugins.nebula'" in found[0]
+
+
+def test_relative_import_above_the_plugins_namespace_is_reported(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "",
+        "plugins/aero/__init__.py": "from ... import something\n",
+    })
+    found = guard.violations(root)
+    assert len(found) == 1
+    assert "'...'" in found[0]
+
+
 def test_every_plugin_suite_runs_the_import_guard():
     """CI runs only the suites of plugins a PR touches, so every plugin needs a copy."""
     plugins = sorted(p for p in (ROOT / "plugins").iterdir() if (p / "plugin.yaml").exists())

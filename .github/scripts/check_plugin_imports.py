@@ -187,29 +187,61 @@ def _requested_module(call: ast.Call) -> str | None:
     return None
 
 
-def imported_modules(path: Path) -> list[tuple[str | None, int]]:
-    """Imports of one file. A None module means a dynamic import that cannot be resolved."""
+def _package_of(path: Path) -> tuple[str, ...]:
+    """The dotted package the file sits in, e.g. ('plugins', 'aero', 'sub').
+
+    `plugins/` is a PEP 420 namespace package, so a relative import can walk out of a
+    plugin into a sibling one; knowing the package is what lets the guard see that.
+    """
+    parts = path.resolve().parts
+    if "plugins" not in parts:
+        return ()
+    start = len(parts) - 1 - parts[::-1].index("plugins")
+    return parts[start:-1]
+
+
+def _relative_target(package: tuple[str, ...], level: int, module: str | None) -> tuple[str, ...] | None:
+    """The dotted module a relative import resolves to, or None above the top package."""
+    if level < 1 or level - 1 > len(package):
+        return None
+    base = package[: len(package) - (level - 1)]
+    return base + tuple(module.split(".")) if module else base
+
+
+def imported_modules(path: Path) -> list[tuple[str | None, int, str | None]]:
+    """Imports of one file, as (module, line, relative_target).
+
+    module is None for a dynamic import whose name is not fixed at parse time.
+    relative_target is set when a relative import leaves the plugin's own package.
+    """
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    package = _package_of(path)
     every_node = list(ast.walk(tree))
     importers, modules, type_checking = _aliases(every_node)
-    found: list[tuple[str | None, int]] = []
+    found: list[tuple[str | None, int, str | None]] = []
     for node in _nodes(tree, type_checking):
         if isinstance(node, ast.Import):
-            found.extend((alias.name.split(".")[0], node.lineno) for alias in node.names)
+            found.extend((alias.name.split(".")[0], node.lineno, None) for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
-            # Relative imports cannot cross a plugin boundary: plugins/ is not a package,
-            # so `from ..nebula import x` raises ImportError instead of loading code.
-            if node.level == 0 and node.module:
-                found.append((node.module.split(".")[0], node.lineno))
+            if node.level == 0:
+                if node.module:
+                    found.append((node.module.split(".")[0], node.lineno, None))
+                continue
+            target = _relative_target(package, node.level, node.module)
+            if len(package) < 2 or (target and target[:2] == package[:2]):
+                # A relative name inside the plugin's own package needs no declaration.
+                continue
+            form = ".".join(target) if target else "." * node.level + (node.module or "")
+            found.append((None, node.lineno, form))
         elif isinstance(node, ast.Call):
             if _importer_for(node.func, importers, modules) is None:
                 continue
             requested = _requested_module(node)
             if requested is None:
-                found.append((None, node.lineno))
+                found.append((None, node.lineno, None))
             elif not requested.startswith("."):
                 # A relative name such as ".helpers" stays inside the plugin's package.
-                found.append((requested.split(".")[0], node.lineno))
+                found.append((requested.split(".")[0], node.lineno, None))
     # Report in source order: the walk above is depth-first from a stack.
     found.sort(key=lambda item: item[1])
     return found
@@ -258,7 +290,15 @@ def violations(root: Path | None = None) -> list[str]:
         except SyntaxError as exc:
             out.append(f"{rel}:{exc.lineno}: cannot parse this file ({exc.msg}); the import guard cannot check it.")
             continue
-        for module, line in imports:
+        for module, line, escaped in imports:
+            if escaped is not None:
+                out.append(
+                    f"{rel}:{line}: relative import '{escaped}' resolves outside the "
+                    f"{plugin_dir.name} package. plugins/ is one shared namespace, so this "
+                    f"reaches another plugin; import from the {plugin_dir.name} package "
+                    "itself or the standard library."
+                )
+                continue
             if module is None:
                 out.append(
                     f"{rel}:{line}: dynamic import whose module name is not fixed at parse "
