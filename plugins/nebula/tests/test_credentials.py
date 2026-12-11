@@ -34,6 +34,102 @@ def test_generic_names_any_case_and_separator():
             assert name in out, line  # field name kept, only the value is masked
 
 
+def test_space_separated_label_is_masked():
+    # Prose labels are how a key is pasted into chat: the classifier already
+    # reads "api key" as a credential name, so the matcher must reach it too.
+    for line in (f"api key: {FAKE}", f"api key={FAKE}", f"API KEY = {FAKE}",
+                 f"api key:{FAKE}", f"secret key: {FAKE}", f"access token: {FAKE}",
+                 f"client secret: {FAKE}", f"private key: {FAKE}",
+                 f"openai api key: {FAKE}", f"api/key={FAKE}",
+                 f"**api_key**: {FAKE}"):
+        out = masked(line)
+        assert FAKE not in out, line
+        assert "key" in out.lower() or "token" in out.lower() or "secret" in out.lower(), line
+
+
+def test_space_separated_label_leaves_prose_alone():
+    for line in ("the secret: we met at noon", "my key: the one on the desk",
+                 "select key: value pairs from the table", "api key: rotated monthly",
+                 "the api key is rotated monthly"):
+        assert masked(line) == line, line
+
+
+def test_pathological_credential_line_is_masked_not_just_fast():
+    # The plain-text timing test never enters the credential path, so a leak on
+    # a long value went unnoticed: quoted values stopped being matched at 512
+    # characters and a huge unquoted value was never asserted as masked.
+    secret = "Qz7Rk2Mv9Xt4Bp8Ln6" * 10000  # 200 KB, no placeholder prefix
+    for text in (f"api_key={secret}", f'api_key="{secret}"'):
+        t = time.perf_counter()
+        out = masked(text)
+        assert time.perf_counter() - t < 1.0, text[:24]
+        assert secret[:60] not in out and secret[-60:] not in out
+        assert "api_key" in out
+
+
+def test_session_credential_names_are_classified():
+    # "session" used to segment as "sessio"+"n"; the stray "n" (the n_tokens
+    # counter prefix) then suppressed the credential word after it, so
+    # session_token / sessionid / JSESSIONID reached the model raw.
+    for name in ("session_token", "SESSION_TOKEN", "session_key", "sessionid",
+                 "JSESSIONID", "jsessionid", "sessionSecret"):
+        assert cred.classify_field(name) == "SECRET", name
+    # A process session id stays unclassified (documented limit, unchanged).
+    assert cred.classify_field("session_id") is None
+    assert cred.classify_field("pass_session_id") is None
+    for line in (f"session_token={FAKE}", f"JSESSIONID={FAKE}", f"sessionid: {FAKE}"):
+        assert FAKE not in masked(line), line
+
+
+def test_fullwidth_separator_labels_are_masked():
+    # An IME types fullwidth punctuation: ： (U+FF1A) and ＝ (U+FF1D).
+    for line in (f"api_key：{FAKE}", f"api_key＝{FAKE}", f"api key：{FAKE}",
+                 f"password：{FAKE}", f"client_secret＝{FAKE}"):
+        assert FAKE not in masked(line), line
+
+
+def test_signature_field_is_masked():
+    # Signed-URL/header signatures are credentials: X-Goog-Signature is the
+    # field a Google signed URL carries, and it used to pass untouched.
+    for line in (f"X-Goog-Signature: {FAKE}", f"x-goog-signature={FAKE}",
+                 f"signature: {FAKE}", f"X-Signature: {FAKE}"):
+        assert FAKE not in masked(line), line
+
+
+def test_sentence_form_label_is_masked():
+    # "Your API key is <value>" is how a key is pasted inside a sentence.
+    for line in (f"Your API key is {FAKE}", f"the password is {FAKE}",
+                 f"my access token is {FAKE}", f"API key is {FAKE}."):
+        assert FAKE not in masked(line), line
+    # Prose that merely names a credential stays intact.
+    for line in ("the token is invalid", "the password is wrong",
+                 "the api key is rotated monthly", "the secret is that we met at noon"):
+        assert masked(line) == line, line
+
+
+def test_session_cookie_header_is_masked():
+    for line in (f"Cookie: sessionid={FAKE}; theme=dark", f"Set-Cookie: sid={FAKE}; Path=/"):
+        out = masked(line)
+        assert FAKE not in out, line
+        assert "Cookie:" in out, line
+
+
+def test_curl_basic_auth_and_scheme_less_authorization_are_masked():
+    for line in (f"curl -u deploy:{FAKE} https://example.test/x",
+                 f"authorization: {FAKE}", f"Authorization: {FAKE}"):
+        assert FAKE not in masked(line), line
+    out = masked(f"Authorization: Bearer {FAKE}")
+    assert FAKE not in out and out.startswith("Authorization:"), out
+    assert masked("Authorization: <token>") == "Authorization: <token>"
+
+
+def test_bracketed_values_are_masked_but_placeholders_stay():
+    for line in (f"api_key=<{FAKE}>", f"api_key=[{FAKE}]", f"password=[{FAKE}]"):
+        assert FAKE not in masked(line), line
+    for keep in ("api_key=<your-api-key>", "api_key=<token>"):
+        assert masked(keep) == keep, keep
+
+
 def test_identifiers_masked_when_labeled():
     for line in ("client_id=1234-abcdef.apps", "APP_ID=987654321", "public_key=pk_abcdef123456",
                  "lms_email=someone@example.org"):
