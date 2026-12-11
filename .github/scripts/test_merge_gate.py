@@ -274,6 +274,44 @@ class MergeGateTest(unittest.TestCase):
         ok, reasons = evaluate(pr(), checks, threads, reviews, workflows=workflows_for(checks))
         self.assertTrue(ok, reasons)
 
+    def _dynamic(self, checks):
+        dynamic = [check("plugin (plugins/nebula)", run=901),
+                   check("Real Hermes E2E (NousResearch/hermes-agent@abc123)", run=902)]
+        flows = workflows_for(checks + dynamic)
+        flows["901"] = merge_gate.CI
+        flows["902"] = ".github/workflows/e2e.yml"
+        return dynamic, flows
+
+    def test_absent_dynamic_checks_block_non_docs_diff(self):
+        checks, threads, reviews = green_inputs()
+        ok, reasons = evaluate(pr(), checks, threads, reviews, workflows=workflows_for(checks),
+                               changed_files={"plugins/nebula/plugin.py"})
+        self.assertFalse(ok)
+        self.assertTrue(any("plugin (plugins/" in reason for reason in reasons), reasons)
+        self.assertTrue(any("Real Hermes E2E (" in reason for reason in reasons), reasons)
+
+    def test_docs_only_diff_does_not_require_dynamic_checks(self):
+        checks, threads, reviews = green_inputs()
+        ok, reasons = evaluate(pr(), checks, threads, reviews, workflows=workflows_for(checks),
+                               changed_files={"docs/MERGE_GATE.md", "README.md", "assets/logo.png"})
+        self.assertTrue(ok, reasons)
+
+    def test_present_trusted_dynamic_checks_satisfy_non_docs_diff(self):
+        checks, threads, reviews = green_inputs()
+        dynamic, flows = self._dynamic(checks)
+        ok, reasons = evaluate(pr(), checks + dynamic, threads, reviews, workflows=flows,
+                               changed_files={"plugins/nebula/plugin.py"})
+        self.assertTrue(ok, reasons)
+
+    def test_untrusted_dynamic_check_does_not_satisfy(self):
+        checks, threads, reviews = green_inputs()
+        dynamic, flows = self._dynamic(checks)
+        flows["901"] = ".github/workflows/other.yml"
+        ok, reasons = evaluate(pr(), checks + dynamic, threads, reviews, workflows=flows,
+                               changed_files={"plugins/nebula/plugin.py"})
+        self.assertFalse(ok)
+        self.assertTrue(any("plugin (plugins/" in reason for reason in reasons), reasons)
+
 
 class MergeGateApiTest(unittest.TestCase):
     """Synthetic API responses only: no network calls."""
