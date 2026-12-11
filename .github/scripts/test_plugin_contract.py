@@ -23,6 +23,15 @@ def write_plugin(root: Path, pid: str = "alpha", *, tests: bool = True, e2e: boo
     (plugin / "README.md").write_text("# Synthetic\n", encoding="utf-8")
     (plugin / "AGENTS.md").write_text("# Synthetic plugin guide\n", encoding="utf-8")
     (plugin / "docs" / "USAGE.md").write_text("# Usage\n", encoding="utf-8")
+    (plugin / "docs" / "VALIDATION.md").write_text("# Validation\n", encoding="utf-8")
+    (plugin / "__init__.py").write_text(
+        "def register(ctx):\n"
+        "    ctx.register_skill(\n"
+        f"        '{pid}-skill',\n"
+        f"        __import__('pathlib').Path(__file__).parent / 'skills' / '{pid}-skill' / 'SKILL.md',\n"
+        "    )\n",
+        encoding="utf-8",
+    )
     (plugin / "skills" / f"{pid}-skill" / "SKILL.md").write_text(
         f"---\nname: {pid}-skill\ndescription: {skill_description}\n---\n\n# Skill\n",
         encoding="utf-8",
@@ -163,6 +172,160 @@ class PluginContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             errors = validate(Path(directory))
             self.assertTrue(any("no plugins found" in error for error in errors), errors)
+
+
+class PluginContractExtensionTests(unittest.TestCase):
+    def test_validation_or_verification_doc_accepted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plugin = write_plugin(root)
+            (plugin / "docs" / "VALIDATION.md").unlink()
+            (plugin / "docs" / "VERIFICATION.md").write_text("# Verification\n", encoding="utf-8")
+            write_catalog(root, [{"id": "alpha", "path": "plugins/alpha"}])
+            self.assertEqual(validate(root), [])
+
+    def test_missing_validation_doc_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plugin = write_plugin(root)
+            (plugin / "docs" / "VALIDATION.md").unlink()
+            write_catalog(root, [{"id": "alpha", "path": "plugins/alpha"}])
+            errors = validate(root)
+            self.assertTrue(any("validation doc" in error for error in errors), errors)
+
+    def test_unregistered_skill_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plugin = write_plugin(root)
+            (plugin / "skills" / "orphan").mkdir()
+            (plugin / "skills" / "orphan" / "SKILL.md").write_text(
+                "---\nname: orphan\ndescription: Do orphan work.\n---\n\n# Skill\n", encoding="utf-8"
+            )
+            write_catalog(root, [{"id": "alpha", "path": "plugins/alpha"}])
+            errors = validate(root)
+            self.assertTrue(any("not registered" in error for error in errors), errors)
+
+    def test_banned_suffix_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_plugin(root, pid="alpha-abelion")
+            write_catalog(root, [{"id": "alpha-abelion", "path": "plugins/alpha-abelion"}])
+            errors = validate(root)
+            self.assertTrue(any("-abelion" in error for error in errors), errors)
+
+    def test_model_tier_label_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_plugin(root, pid="alpha-opus")
+            write_catalog(root, [{"id": "alpha-opus", "path": "plugins/alpha-opus"}])
+            errors = validate(root)
+            self.assertTrue(any("model-tier" in error for error in errors), errors)
+
+    def test_unimported_python_dependency_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plugin = write_plugin(root)
+            (plugin / "plugin.yaml").write_text(
+                'name: alpha\ndescription: "Synthetic plugin."\nversion: 0.1.0\n'
+                "python_dependencies:\n  - requests\n",
+                encoding="utf-8",
+            )
+            write_catalog(root, [{"id": "alpha", "path": "plugins/alpha"}])
+            errors = validate(root)
+            self.assertTrue(any("never imported" in error for error in errors), errors)
+
+    def test_imported_python_dependency_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plugin = write_plugin(root)
+            (plugin / "plugin.yaml").write_text(
+                'name: alpha\ndescription: "Synthetic plugin."\nversion: 0.1.0\n'
+                "python_dependencies:\n  - requests\n",
+                encoding="utf-8",
+            )
+            (plugin / "helper.py").write_text("import requests\n", encoding="utf-8")
+            write_catalog(root, [{"id": "alpha", "path": "plugins/alpha"}])
+            self.assertEqual(validate(root), [])
+
+    def test_vendored_router_folder_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plugin = write_plugin(root)
+            vendored = plugin / "vendor" / "9router"
+            vendored.mkdir(parents=True)
+            (vendored / "router.py").write_text("# vendored\n", encoding="utf-8")
+            write_catalog(root, [{"id": "alpha", "path": "plugins/alpha"}])
+            errors = validate(root)
+            self.assertTrue(any("9router" in error for error in errors), errors)
+
+    def test_router_mention_in_text_is_allowed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plugin = write_plugin(root)
+            (plugin / "helper.py").write_text(
+                "# 9router stays external; this guard asserts it is not vendored\n",
+                encoding="utf-8",
+            )
+            write_catalog(root, [{"id": "alpha", "path": "plugins/alpha"}])
+            self.assertEqual(validate(root), [])
+
+    def test_skill_mentioned_but_not_registered_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plugin = write_plugin(root)
+            (plugin / "__init__.py").write_text(
+                "# alpha-skill is mentioned here but not registered\n"
+                'NOTE = "alpha-skill"\n'
+                "\n"
+                "def register(ctx):\n"
+                "    ctx.register_skill('other-skill', __import__('pathlib').Path(__file__).parent / 'SKILL.md')\n",
+                encoding="utf-8",
+            )
+            write_catalog(root, [{"id": "alpha", "path": "plugins/alpha"}])
+            errors = validate(root)
+            self.assertTrue(any("not registered" in error for error in errors), errors)
+
+    def test_pyyaml_dependency_imported_as_yaml_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plugin = write_plugin(root)
+            (plugin / "plugin.yaml").write_text(
+                'name: alpha\ndescription: "Synthetic plugin."\nversion: 0.1.0\n'
+                "python_dependencies:\n  - PyYAML\n",
+                encoding="utf-8",
+            )
+            (plugin / "helper.py").write_text("import yaml\n", encoding="utf-8")
+            write_catalog(root, [{"id": "alpha", "path": "plugins/alpha"}])
+            self.assertEqual(validate(root), [])
+
+    def test_pillow_dependency_imported_as_pil_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plugin = write_plugin(root)
+            (plugin / "plugin.yaml").write_text(
+                'name: alpha\ndescription: "Synthetic plugin."\nversion: 0.1.0\n'
+                "python_dependencies:\n  - Pillow\n",
+                encoding="utf-8",
+            )
+            (plugin / "helper.py").write_text("from PIL import Image\n", encoding="utf-8")
+            write_catalog(root, [{"id": "alpha", "path": "plugins/alpha"}])
+            self.assertEqual(validate(root), [])
+
+    def test_test_only_import_does_not_justify_runtime_dependency(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plugin = write_plugin(root)
+            (plugin / "plugin.yaml").write_text(
+                'name: alpha\ndescription: "Synthetic plugin."\nversion: 0.1.0\n'
+                "python_dependencies:\n  - requests\n",
+                encoding="utf-8",
+            )
+            (plugin / "tests" / "test_behavior.py").write_text(
+                "import requests\n\ndef test_ok():\n    assert requests\n", encoding="utf-8"
+            )
+            write_catalog(root, [{"id": "alpha", "path": "plugins/alpha"}])
+            errors = validate(root)
+            self.assertTrue(any("never imported" in error for error in errors), errors)
 
 
 if __name__ == "__main__":

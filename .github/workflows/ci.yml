@@ -414,3 +414,14 @@ jobs:
         run: python .github/scripts/build_site.py --check
       - name: validate every plugin contract
         run: python .github/scripts/plugin_contract.py .
+      # PR-diff policy guards. Outside a PR context PR_BASE_SHA is empty and the
+      # two policy scripts read an empty stdin list and pass, so push/schedule
+      # runs stay green while every PR gets the coverage and cross-plugin rules.
+      - name: PR policy checks (coverage, cross-plugin, secret literals)
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          python .github/scripts/check_change_coverage.py
+          python .github/scripts/check_cross_plugin.py
+          python -m pytest .github/scripts/test_no_secret_literals.py -q

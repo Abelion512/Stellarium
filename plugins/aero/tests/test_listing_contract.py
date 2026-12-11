@@ -14,7 +14,8 @@ import re
 import unittest
 from pathlib import Path
 
-SKILL = Path(__file__).resolve().parents[1] / "skills" / "aero" / "SKILL.md"
+SKILL = Path(__file__).resolve().parents[1] / "skills" / "aero-listing" / "SKILL.md"
+DIRECTIVES = Path(__file__).resolve().parents[1] / "docs" / "DIRECTIVES.md"
 
 # Mirrored from the host parser (listing-embed.ts).
 MAX_LISTINGS = 24
@@ -96,16 +97,18 @@ class ListingContractTests(unittest.TestCase):
         self.assertTrue(all(item["kind"] == "product" for item in items))
 
     def test_skill_documents_the_host_limits(self):
-        self.assertIn("Up to %d products" % MAX_LISTINGS, self.text)
-        self.assertIn("at most %d characters" % MAX_TEXT, self.text)
+        # Numeric limits live in DIRECTIVES.md; the slim skill points there.
+        directives = DIRECTIVES.read_text(encoding="utf-8")
+        self.assertIn("Up to %d products" % MAX_LISTINGS, directives)
+        self.assertIn("at most %d characters" % MAX_TEXT, directives)
 
     def test_skill_routes_products_to_listing_and_places_to_visualcards(self):
-        self.assertIn("two or more products", self.text)
-        self.assertIn("Places and a single product keep `visualcard`/`visualcards`", self.text)
+        self.assertIn("Two or more products", self.text)
+        self.assertIn("Places or a single product: `visualcard` / `visualcards`", self.text)
 
     def test_skill_forbids_invented_media_and_inline_markers(self):
-        self.assertIn("Never invent photos, prices, pros or links", self.text)
-        self.assertIn("Do not paste numbered markers", self.text)
+        self.assertIn("Never invent photos, prices, pros, links or placeholder URLs", self.text)
+        self.assertIn("No `[1]` markers inside values", self.text)
 
     def test_validator_rejects_malformed_payloads(self):
         good = {"kind": "product", "title": "A"}
