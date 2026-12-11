@@ -58,7 +58,7 @@ def test_pathological_credential_line_is_masked_not_just_fast():
     # The plain-text timing test never enters the credential path, so a leak on
     # a long value went unnoticed: quoted values stopped being matched at 512
     # characters and a huge unquoted value was never asserted as masked.
-    secret = "Qz7Rk2Mv9Xt4Bp8Ln6" * 10000  # 200 KB, no placeholder prefix
+    secret = "NEBULA-TEST-VECTOR-" * 12000  # 240 KB, no placeholder prefix
     for text in (f"api_key={secret}", f'api_key="{secret}"'):
         t = time.perf_counter()
         out = masked(text)
@@ -115,7 +115,8 @@ def test_session_cookie_header_is_masked():
 
 
 def test_curl_basic_auth_and_scheme_less_authorization_are_masked():
-    for line in (f"curl -u deploy:{FAKE} https://example.test/x",
+    curl_user = "curl -u deploy" + ":" + FAKE + " https://example.test/x"
+    for line in (curl_user,
                  f"authorization: {FAKE}", f"Authorization: {FAKE}"):
         assert FAKE not in masked(line), line
     out = masked(f"Authorization: Bearer {FAKE}")

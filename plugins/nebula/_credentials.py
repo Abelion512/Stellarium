@@ -74,7 +74,7 @@ _LINE = re.compile(
 )
 # CLI flags: --password hunter2, --api-key=abc, --password "my pass phrase".
 _FLAG = re.compile(
-    rf"(?P<name>--[A-Za-z][A-Za-z0-9\-]{{1,40}})(?P<sep>[ =])(?P<value>\"[^\"\n]{{1,512}}\"|'[^'\n]{{1,512}}'"
+    r"(?P<name>--[A-Za-z][A-Za-z0-9\-]{1,40})(?P<sep>[ =])(?P<value>\"[^\"\n]{1,512}\"|'[^'\n]{1,512}'"
     r"|[^\s\"',;&<>{}\[\]()-][^\s\"',;&<>{}\[\]()]*)"
 )
 
@@ -116,7 +116,7 @@ _COUNTER_PREV = {"max", "min", "num", "total", "input", "output", "completion", 
 _NOT_VALUE_LAST = {"path", "file", "filename", "dir", "folder", "name", "label", "type", "env", "var",
                    "header", "field", "prefix", "location", "policy", "mode", "format", "kind",
                    "length", "len", "count", "limit", "usage", "ttl", "expires", "expiry", "required",
-                   "enabled", "hint", "manager", "field", "page", "wiki", "docs", "doc"}
+                   "enabled", "hint", "manager", "page", "wiki", "docs", "doc"}
 _NOT_VALUE_ANY = {"count", "limit", "usage", "ttl", "expires", "expiry", "path", "file"}
 
 # Words that may follow the secret segment and still name the secret itself (secret_key, token_value, ...).
