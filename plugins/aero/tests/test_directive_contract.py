@@ -36,9 +36,17 @@ class DirectiveContractTests(unittest.TestCase):
 
     def test_twelve_kinds_declared_and_implemented(self):
         expected = {"wizard", "status", "trace", "compare", "form", "choice", "flow", "chart", "interview", "quiz", "table", "map"}
-        self.assertEqual(set(self.contract["kinds"]), expected)
+        hint = (
+            "The twelve preserved kinds must not change silently. If you added a kind on "
+            "purpose: add it to plugins/aero/docs/directive-contract.json (attrs + "
+            "description) and extend `expected` here. If you did not, you changed the "
+            "preserved ui directive by accident."
+        )
+        self.assertEqual(set(self.contract["kinds"]), expected, hint)
         for kind in expected:
-            self.assertIn(f"kind === '{kind}'", self.source)
+            # Either quote style counts; test_directive_contract_drift.py owns the
+            # precision (comments and strings do not count as implementations).
+            self.assertRegex(self.source, rf"kind === ['\"]{kind}['\"]", hint)
 
     def test_untrusted_values_and_no_network(self):
         self.assertTrue(self.contract["values_are_untrusted"])
