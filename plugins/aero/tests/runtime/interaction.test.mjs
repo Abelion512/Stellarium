@@ -271,14 +271,17 @@ test('data-rich cards reject malformed types, pairings and nonfinite/negative nu
 test('published catalog, contract and model examples agree', () => {
   const contract = JSON.parse(readFileSync(new URL('../../docs/directive-contract.json', import.meta.url)))
   const skill = readFileSync(new URL('../../skills/aero/SKILL.md', import.meta.url), 'utf8')
+  const directives = readFileSync(new URL('../../docs/DIRECTIVES.md', import.meta.url), 'utf8')
   assert.deepEqual(Object.keys(catalog).sort(), Object.keys(contract.kinds).sort())
   for (const kind of Object.keys(catalog)) assert.ok(skill.includes('| ' + kind + ' |'))
   assert.equal(Object.isFrozen(catalog), true)
-  for (const kind of ['choice', 'flow', 'chart', 'interview', 'quiz', 'table', 'map']) {
-    const line = skill.split('\n').find(s => s.startsWith('::ui{') && s.includes('kind="' + kind + '"'))
+  // One validated example per kind lives in DIRECTIVES.md (the slim skill keeps
+  // only the selection table; the examples moved with the limit tables).
+  for (const kind of Object.keys(contract.kinds)) {
+    const line = directives.split('\n').find(s => s.startsWith('::ui{') && s.includes('kind="' + kind + '"'))
     assert.ok(line, kind)
     const attrs = Object.fromEntries([...line.matchAll(/(\w+)="([^"]*)"/g)].map(m => [m[1], m[2]]))
-    assert.equal(normalize(attrs).error, undefined)
+    assert.equal(normalize(attrs)?.error, undefined)
     assert.ok(line.slice(5, -1).length <= 2048)
   }
 })
