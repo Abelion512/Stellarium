@@ -113,6 +113,85 @@ def test_guard_catches_constant_dynamic_imports(tmp_path):
     assert "plugins/nebula/__init__.py:3" in found[1]
 
 
+def test_guard_catches_dynamic_import_by_keyword(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "",
+        "plugins/nebula/__init__.py": (
+            "import importlib\n"
+            "importlib.import_module(name='regex')\n"
+        ),
+    })
+    found = guard.violations(root)
+    assert len(found) == 1
+    assert "plugins/nebula/__init__.py:2" in found[0]
+    assert "'regex'" in found[0]
+
+
+def test_guard_catches_dynamic_import_through_an_alias(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "",
+        "plugins/nebula/__init__.py": (
+            "from importlib import import_module as load\n"
+            "load('regex')\n"
+        ),
+    })
+    found = guard.violations(root)
+    assert len(found) == 1
+    assert "plugins/nebula/__init__.py:2" in found[0]
+    assert "'regex'" in found[0]
+
+
+def test_relative_dynamic_import_stays_inside_the_plugin(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "",
+        "plugins/nebula/__init__.py": (
+            "import importlib\n"
+            "importlib.import_module('.helpers')\n"
+        ),
+        "plugins/nebula/helpers.py": "",
+    })
+    assert guard.violations(root) == []
+
+
+def test_type_checking_imports_are_not_runtime_dependencies(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "",
+        "plugins/demo/__init__.py": (
+            "from typing import TYPE_CHECKING\n"
+            "if TYPE_CHECKING:\n"
+            "    import regex\n"
+        ),
+    })
+    assert guard.violations(root) == []
+
+
+def test_type_checking_does_not_hide_a_runtime_import(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "",
+        "plugins/demo/__init__.py": (
+            "from typing import TYPE_CHECKING\n"
+            "import regex\n"
+            "if TYPE_CHECKING:\n"
+            "    import yaml\n"
+        ),
+    })
+    found = guard.violations(root)
+    assert len(found) == 1
+    assert "plugins/demo/__init__.py:2" in found[0]
+
+
+def test_allowlist_scope_stops_at_a_directory_boundary(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "websockets plugins/aero/live\n",
+        "plugins/aero/__init__.py": "",
+        "plugins/aero/live/smoke.py": "import websockets\n",
+        "plugins/aero/live_extra/smoke.py": "import websockets\n",
+    })
+    found = guard.violations(root)
+    assert len(found) == 1
+    assert "plugins/aero/live_extra/smoke.py:1" in found[0]
+
+
 def test_cli_exit_code_is_nonzero_on_violation(tmp_path, monkeypatch, capsys):
     root = _tree(tmp_path, {
         ".github/plugin-import-allowlist.txt": "",

@@ -6,9 +6,9 @@ untouched, so the only failure they saw was a bare `assertEqual(set, expected)` 
 hint about what to do. This guard reports the drift by name and tells you the exact
 files to update.
 
-Kinds are read from real renderer dispatch, not from raw source text: the file is
-tokenised so a `kind === 'x'` left behind in a comment or inside a string literal does
-not count as implemented, and both quote styles count.
+Kinds are read from executable code, not raw text: comments are dropped, plain string
+literals are single tokens, and a template-literal `${...}` expression is scanned as
+code because it runs. Both quote styles count.
 
 Run: python -m unittest plugins.aero.tests.test_directive_contract_drift -v
 """
@@ -25,20 +25,6 @@ SOURCE = PLUGIN / "desktop" / "src" / "aero-baseline.js"
 
 KIND_NAME_RE = re.compile(r"[a-z][a-z0-9_-]*")
 
-# Comments are dropped; string literals are kept whole so text inside them cannot look
-# like a comparison; identifiers and the strict-equality operator are the only other
-# tokens that matter.
-TOKEN_RE = re.compile(
-    r"""
-      (?P<comment>//[^\n]*|/\*.*?\*/)
-    | (?P<string>'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`)
-    | (?P<ident>[A-Za-z_$][\w$]*)
-    | (?P<op>===|==|!==|!=)
-    | (?P<other>.)
-    """,
-    re.VERBOSE | re.DOTALL,
-)
-
 FIX = (
     "Fix: add the kind to {contract} with an `attrs` list and a one-line "
     "`description`, and extend the expected set in "
@@ -46,12 +32,88 @@ FIX = (
 )
 
 
-def _tokens(source_text):
-    return [
-        (m.lastgroup, m.group())
-        for m in TOKEN_RE.finditer(source_text)
-        if m.lastgroup != "comment" and not m.group().isspace()
-    ]
+def _quoted(source, start, quote):
+    """Read a '...' or "..." literal; return its value and the index after it."""
+    index = start + 1
+    buf = []
+    while index < len(source) and source[index] != quote:
+        if source[index] == "\\" and index + 1 < len(source):
+            buf.append(source[index + 1])
+            index += 2
+            continue
+        buf.append(source[index])
+        index += 1
+    return "".join(buf), index + 1
+
+
+def _template(source, start, tokens):
+    """Read a `...` template; literal chunks are strings, ${...} bodies are code."""
+    index = start + 1
+    buf = []
+    while index < len(source):
+        char = source[index]
+        if char == "\\" and index + 1 < len(source):
+            buf.append(source[index + 1])
+            index += 2
+            continue
+        if char == "`":
+            tokens.append(("string", "".join(buf)))
+            return index + 1
+        if source.startswith("${", index):
+            tokens.append(("string", "".join(buf)))
+            buf = []
+            depth = 1
+            end = index + 2
+            while end < len(source) and depth:
+                if source[end] == "{":
+                    depth += 1
+                elif source[end] == "}":
+                    depth -= 1
+                end += 1
+            tokens.extend(_tokens(source[index + 2 : end - 1]))
+            index = end
+            continue
+        buf.append(char)
+        index += 1
+    tokens.append(("string", "".join(buf)))
+    return len(source)
+
+
+def _tokens(source):
+    tokens = []
+    index = 0
+    while index < len(source):
+        char = source[index]
+        if char == "/" and source.startswith("//", index):
+            newline = source.find("\n", index)
+            index = len(source) if newline < 0 else newline + 1
+            continue
+        if char == "/" and source.startswith("/*", index):
+            end = source.find("*/", index + 2)
+            index = len(source) if end < 0 else end + 2
+            continue
+        if char in "'\"":
+            value, index = _quoted(source, index, char)
+            tokens.append(("string", value))
+            continue
+        if char == "`":
+            index = _template(source, index, tokens)
+            continue
+        if char.isalpha() or char in "_$":
+            end = index
+            while end < len(source) and (source[end].isalnum() or source[end] in "_$"):
+                end += 1
+            tokens.append(("ident", source[index:end]))
+            index = end
+            continue
+        if source.startswith("===", index):
+            tokens.append(("op", "==="))
+            index += 3
+            continue
+        if not char.isspace():
+            tokens.append(("other", char))
+        index += 1
+    return tokens
 
 
 def implemented_kinds(source_text):
@@ -71,7 +133,7 @@ def implemented_kinds(source_text):
             and tokens[i + 1] == ("op", "===")
             and tokens[i + 2][0] == "string"
         ):
-            name = tokens[i + 2][1][1:-1]
+            name = tokens[i + 2][1]
             if KIND_NAME_RE.fullmatch(name):
                 kinds.add(name)
     return kinds
@@ -187,6 +249,16 @@ class DirectiveContractDriftGuardTests(unittest.TestCase):
 
     def test_kind_only_in_a_string_is_not_implemented(self):
         source = "const example = \"kind === 'timeline'\";\nif (kind === 'table') {}"
+        missing, _, _ = drift(source, {"kinds": {}})
+        self.assertEqual(missing, {"table"})
+
+    def test_kind_in_template_interpolation_is_implemented(self):
+        source = "const label = `${kind === 'timeline' ? 'garis waktu' : 'kartu'}`"
+        missing, _, _ = drift(source, {"kinds": {}})
+        self.assertEqual(missing, {"timeline"})
+
+    def test_kind_in_template_text_is_not_implemented(self):
+        source = "const example = `kind === 'timeline'`;\nif (kind === 'table') {}"
         missing, _, _ = drift(source, {"kinds": {}})
         self.assertEqual(missing, {"table"})
 

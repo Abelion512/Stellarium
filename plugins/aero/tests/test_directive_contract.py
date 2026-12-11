@@ -44,7 +44,9 @@ class DirectiveContractTests(unittest.TestCase):
         )
         self.assertEqual(set(self.contract["kinds"]), expected, hint)
         for kind in expected:
-            self.assertIn(f"kind === '{kind}'", self.source, hint)
+            # Either quote style counts; test_directive_contract_drift.py owns the
+            # precision (comments and strings do not count as implementations).
+            self.assertRegex(self.source, rf"kind === ['\"]{kind}['\"]", hint)
 
     def test_untrusted_values_and_no_network(self):
         self.assertTrue(self.contract["values_are_untrusted"])

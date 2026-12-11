@@ -26,6 +26,11 @@ ALLOWLIST = ROOT / ".github" / "plugin-import-allowlist.txt"
 SKIP_DIRS = {"tests", "e2e", "__pycache__", "validation"}
 # Calls that import a module by name at runtime: importlib.import_module("x"), __import__("x")
 DYNAMIC_IMPORTERS = {"import_module", "__import__"}
+# Modules whose importer names are re-exported, so `from importlib import import_module
+# as load` still counts as a dynamic import when `load("x")` is called.
+IMPORTER_SOURCES = {"importlib", "builtins"}
+# Keyword names both callables accept for the module to import.
+IMPORT_NAME_KEYWORDS = {"name", "module"}
 
 REMEDY = (
     "Use the standard library, import from the plugin's own package, or declare the "
@@ -38,8 +43,8 @@ def allowed_modules(allowlist: Path = ALLOWLIST) -> dict[str, tuple[str, ...] | 
     """Parse the allowlist: module -> None (allowed anywhere) or its path prefixes.
 
     One module per line, `MODULE [PATH-PREFIX...] [# reason]`. A prefix limits the
-    module to files under it, so a dev-only harness dependency cannot be imported by
-    shipped plugin code.
+    module to that directory and its descendants, so a dev-only harness dependency
+    cannot be imported by shipped plugin code.
     """
     allowed: dict[str, tuple[str, ...] | None] = {}
     if not allowlist.exists():
@@ -63,10 +68,54 @@ def local_module_names(plugin_dir: Path) -> set[str]:
     return names
 
 
+def _is_type_checking(test: ast.expr) -> bool:
+    return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+        isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+    )
+
+
+def _nodes(tree: ast.AST):
+    """Walk the tree, skipping `if TYPE_CHECKING:` bodies: those imports never run."""
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.If) and _is_type_checking(node.test):
+            stack.extend(node.orelse)
+            continue
+        yield node
+        stack.extend(ast.iter_child_nodes(node))
+
+
+def _importer_aliases(nodes) -> dict[str, str]:
+    """Local names that stand in for a dynamic importer, e.g. `load` for import_module."""
+    aliases: dict[str, str] = {}
+    for node in nodes:
+        if isinstance(node, ast.ImportFrom) and node.module in IMPORTER_SOURCES:
+            for alias in node.names:
+                if alias.name in DYNAMIC_IMPORTERS and alias.asname:
+                    aliases[alias.asname] = alias.name
+    return aliases
+
+
+def _requested_module(call: ast.Call) -> str | None:
+    if call.args and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str):
+        return call.args[0].value
+    for keyword in call.keywords:
+        if (
+            keyword.arg in IMPORT_NAME_KEYWORDS
+            and isinstance(keyword.value, ast.Constant)
+            and isinstance(keyword.value.value, str)
+        ):
+            return keyword.value.value
+    return None
+
+
 def imported_modules(path: Path) -> list[tuple[str, int]]:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    nodes = list(_nodes(tree))
+    aliases = _importer_aliases(nodes)
     found: list[tuple[str, int]] = []
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Import):
             found.extend((alias.name.split(".")[0], node.lineno) for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
@@ -77,13 +126,16 @@ def imported_modules(path: Path) -> list[tuple[str, int]]:
         elif isinstance(node, ast.Call):
             func = node.func
             name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
-            if (
-                name in DYNAMIC_IMPORTERS
-                and node.args
-                and isinstance(node.args[0], ast.Constant)
-                and isinstance(node.args[0].value, str)
-            ):
-                found.append((node.args[0].value.split(".")[0], node.lineno))
+            if name in aliases:
+                name = aliases[name]
+            if name not in DYNAMIC_IMPORTERS:
+                continue
+            requested = _requested_module(node)
+            # A relative name such as ".helpers" stays inside the plugin's own package.
+            if requested and not requested.startswith("."):
+                found.append((requested.split(".")[0], node.lineno))
+    # Report in source order: the walk above is depth-first from a stack.
+    found.sort(key=lambda item: item[1])
     return found
 
 
@@ -91,7 +143,15 @@ def _declared(module: str, rel_posix: str, allow: dict[str, tuple[str, ...] | No
     if module not in allow:
         return False
     scopes = allow[module]
-    return scopes is None or any(rel_posix.startswith(scope) for scope in scopes)
+    if scopes is None:
+        return True
+    for scope in scopes:
+        # Match on directory boundaries: `plugins/aero/live` covers that directory and
+        # its descendants, not a sibling such as `plugins/aero/live-extra`.
+        directory = scope if scope.endswith("/") else scope + "/"
+        if rel_posix == directory.rstrip("/") or rel_posix.startswith(directory):
+            return True
+    return False
 
 
 def violations(root: Path | None = None) -> list[str]:
