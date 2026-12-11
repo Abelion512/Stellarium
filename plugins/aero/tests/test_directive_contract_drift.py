@@ -46,6 +46,59 @@ def _quoted(source, start, quote):
     return "".join(buf), index + 1
 
 
+def _skip_comment(source, index):
+    if source.startswith("//", index):
+        newline = source.find("\n", index)
+        return len(source) if newline < 0 else newline + 1
+    end = source.find("*/", index + 2)
+    return len(source) if end < 0 else end + 2
+
+
+def _skip_template(source, index):
+    """Index just past the backtick that closes the template starting at index."""
+    index += 1
+    while index < len(source):
+        char = source[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == "`":
+            return index + 1
+        if source.startswith("${", index):
+            index = _skip_interpolation(source, index + 2)
+            continue
+        index += 1
+    return len(source)
+
+
+def _skip_interpolation(source, index):
+    """Index just past the `}` closing an interpolation whose body starts at index.
+
+    Braces inside strings, comments and nested templates are skipped, so
+    `${kind === 'x' ? 'a{b}' : 'c'}` still closes at its own brace.
+    """
+    depth = 0
+    while index < len(source):
+        char = source[index]
+        if char == "/" and source.startswith(("//", "/*"), index):
+            index = _skip_comment(source, index)
+            continue
+        if char in "'\"":
+            _, index = _quoted(source, index, char)
+            continue
+        if char == "`":
+            index = _skip_template(source, index)
+            continue
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            if depth == 0:
+                return index + 1
+            depth -= 1
+        index += 1
+    return len(source)
+
+
 def _template(source, start, tokens):
     """Read a `...` template; literal chunks are strings, ${...} bodies are code."""
     index = start + 1
@@ -62,14 +115,7 @@ def _template(source, start, tokens):
         if source.startswith("${", index):
             tokens.append(("string", "".join(buf)))
             buf = []
-            depth = 1
-            end = index + 2
-            while end < len(source) and depth:
-                if source[end] == "{":
-                    depth += 1
-                elif source[end] == "}":
-                    depth -= 1
-                end += 1
+            end = _skip_interpolation(source, index + 2)
             tokens.extend(_tokens(source[index + 2 : end - 1]))
             index = end
             continue
@@ -261,6 +307,11 @@ class DirectiveContractDriftGuardTests(unittest.TestCase):
         source = "const example = `kind === 'timeline'`;\nif (kind === 'table') {}"
         missing, _, _ = drift(source, {"kinds": {}})
         self.assertEqual(missing, {"table"})
+
+    def test_interpolation_with_a_brace_in_a_string_still_finds_the_kind(self):
+        source = "const s = `${kind === 'table' ? 'a{b}' : 'c'} ${kind === 'timeline' ? 1 : 2}`"
+        missing, _, _ = drift(source, {"kinds": {}})
+        self.assertEqual(missing, {"table", "timeline"})
 
     def test_property_access_and_typeof_checks_are_not_kinds(self):
         source = (

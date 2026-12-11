@@ -214,3 +214,134 @@ def test_cli_exit_code_is_nonzero_on_violation(tmp_path, monkeypatch, capsys):
     assert guard.main() == 1
     out = capsys.readouterr().out
     assert "regex" in out and "plugins/demo/__init__.py:1" in out
+
+
+def test_duplicate_allowlist_entry_is_an_error(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "websockets plugins/aero/live/\nwebsockets\n",
+        "plugins/aero/__init__.py": "",
+        "plugins/aero/runtime.py": "import websockets\n",
+    })
+    found = guard.violations(root)
+    assert len(found) == 1
+    assert "duplicate entry for 'websockets'" in found[0]
+
+
+def test_guard_folds_a_constant_expression_name(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "",
+        "plugins/nebula/__init__.py": (
+            "import importlib\n"
+            "importlib.import_module('reg' + 'ex')\n"
+        ),
+    })
+    found = guard.violations(root)
+    assert len(found) == 1
+    assert "plugins/nebula/__init__.py:2" in found[0]
+    assert "'regex'" in found[0]
+
+
+def test_guard_reports_a_dynamic_name_it_cannot_verify(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "",
+        "plugins/nebula/__init__.py": (
+            "import importlib\n"
+            "importlib.import_module(module_name)\n"
+        ),
+    })
+    found = guard.violations(root)
+    assert len(found) == 1
+    assert "cannot verify" in found[0]
+    assert "plugins/nebula/__init__.py:2" in found[0]
+
+
+def test_guard_follows_an_unaliased_import_module_import(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "",
+        "plugins/nebula/__init__.py": (
+            "from importlib import import_module\n"
+            "import_module('regex')\n"
+        ),
+    })
+    found = guard.violations(root)
+    assert len(found) == 1
+    assert "'regex'" in found[0]
+
+
+def test_guard_follows_an_assignment_alias(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "",
+        "plugins/nebula/__init__.py": (
+            "import importlib\n"
+            "load = importlib.import_module\n"
+            "load('regex')\n"
+        ),
+    })
+    found = guard.violations(root)
+    assert len(found) == 1
+    assert "'regex'" in found[0]
+
+
+def test_unrelated_method_named_import_module_is_not_a_dynamic_import(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "",
+        "plugins/nebula/__init__.py": (
+            "class Loader:\n"
+            "    def import_module(self, name):\n"
+            "        return name\n"
+            "Loader().import_module('regex')\n"
+        ),
+    })
+    assert guard.violations(root) == []
+
+
+def test_type_checking_alias_is_honoured(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "",
+        "plugins/demo/__init__.py": (
+            "from typing import TYPE_CHECKING as TC\n"
+            "if TC:\n"
+            "    import regex\n"
+        ),
+    })
+    assert guard.violations(root) == []
+
+
+def test_syntax_error_is_reported_per_file_and_others_still_checked(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "",
+        "plugins/demo/__init__.py": "def broken(:\n",
+        "plugins/demo/other.py": "import regex\n",
+    })
+    found = guard.violations(root)
+    assert len(found) == 2
+    assert "plugins/demo/__init__.py:1: cannot parse this file" in found[0]
+    assert "'regex'" in found[1]
+
+
+def test_loose_file_directly_under_plugins_is_skipped(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "",
+        "plugins/helper.py": "import regex\n",
+        "plugins/demo/__init__.py": "",
+    })
+    assert guard.violations(root) == []
+
+
+def test_every_plugin_suite_runs_the_import_guard():
+    """CI runs only the suites of plugins a PR touches, so every plugin needs a copy."""
+    plugins = sorted(p for p in (ROOT / "plugins").iterdir() if (p / "plugin.yaml").exists())
+    assert plugins, "no plugins found"
+    missing = []
+    for plugin in plugins:
+        tests = plugin / "tests"
+        found = tests.is_dir() and any(
+            "check_plugin_imports" in path.read_text(encoding="utf-8")
+            for path in tests.glob("*.py")
+        )
+        if not found:
+            missing.append(plugin.name)
+    assert not missing, (
+        "these plugins never run the repository-wide import guard, so an undeclared "
+        "import in them is not caught: " + ", ".join(missing)
+    )

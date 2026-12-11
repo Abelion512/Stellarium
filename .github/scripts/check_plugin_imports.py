@@ -7,11 +7,10 @@ suite died at import time (16 modules, 0 tests collected) and the failure looked
 "tests are broken" instead of "an undeclared dependency was added". This guard names
 the file, the module and the fix.
 
-Runs as a test in both plugin suites (plugins/aero/tests/test_plugin_imports.py and
-plugins/nebula/tests/test_repo_import_guard.py): CI picks plugin suites by changed
-paths, so the copy in aero's suite only protects changes that touch aero, and the copy
-in nebula's suite only protects changes that touch nebula. Also a CLI:
-python .github/scripts/check_plugin_imports.py
+Runs as a test in every plugin suite (plugins/aero/tests/test_plugin_imports.py and
+plugins/nebula/tests/test_repo_import_guard.py, with a self-test that keeps that true):
+CI picks plugin suites by changed paths, so a copy in one suite only protects changes
+to that plugin. Also a CLI: python .github/scripts/check_plugin_imports.py
 """
 from __future__ import annotations
 
@@ -24,11 +23,10 @@ PLUGINS = ROOT / "plugins"
 ALLOWLIST = ROOT / ".github" / "plugin-import-allowlist.txt"
 # Directories that are dev/test harnesses, not shipped plugin code.
 SKIP_DIRS = {"tests", "e2e", "__pycache__", "validation"}
-# Calls that import a module by name at runtime: importlib.import_module("x"), __import__("x")
+# Callables that import a module by name at runtime.
 DYNAMIC_IMPORTERS = {"import_module", "__import__"}
-# Modules whose importer names are re-exported, so `from importlib import import_module
-# as load` still counts as a dynamic import when `load("x")` is called.
-IMPORTER_SOURCES = {"importlib", "builtins"}
+# Modules that publish those callables.
+IMPORTER_MODULES = {"importlib", "builtins"}
 # Keyword names both callables accept for the module to import.
 IMPORT_NAME_KEYWORDS = {"name", "module"}
 
@@ -44,15 +42,23 @@ def allowed_modules(allowlist: Path = ALLOWLIST) -> dict[str, tuple[str, ...] | 
 
     One module per line, `MODULE [PATH-PREFIX...] [# reason]`. A prefix limits the
     module to that directory and its descendants, so a dev-only harness dependency
-    cannot be imported by shipped plugin code.
+    cannot be imported by shipped plugin code. A duplicate module line is an error:
+    a second, unscoped line would otherwise widen a scoped one.
     """
     allowed: dict[str, tuple[str, ...] | None] = {}
     if not allowlist.exists():
         return allowed
-    for raw in allowlist.read_text(encoding="utf-8").splitlines():
+    for number, raw in enumerate(allowlist.read_text(encoding="utf-8").splitlines(), 1):
         fields = raw.split("#", 1)[0].split()
-        if fields:
-            allowed[fields[0]] = tuple(fields[1:]) or None
+        if not fields:
+            continue
+        module = fields[0]
+        if module in allowed:
+            raise ValueError(
+                f"{allowlist.name}:{number}: duplicate entry for '{module}'; "
+                "keep one line per module so a scope cannot be widened by accident"
+            )
+        allowed[module] = tuple(fields[1:]) or None
     return allowed
 
 
@@ -68,54 +74,126 @@ def local_module_names(plugin_dir: Path) -> set[str]:
     return names
 
 
-def _is_type_checking(test: ast.expr) -> bool:
-    return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+def _constant_string(node: ast.expr) -> str | None:
+    """Resolve a string that is already fixed at parse time, or None if it is dynamic."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _constant_string(node.left)
+        right = _constant_string(node.right)
+        if left is not None and right is not None:
+            return left + right
+    if isinstance(node, ast.JoinedStr):
+        parts = []
+        for value in node.values:
+            if isinstance(value, ast.FormattedValue):
+                resolved = _constant_string(value.value)
+            else:
+                resolved = _constant_string(value)
+            if resolved is None:
+                return None
+            parts.append(resolved)
+        return "".join(parts)
+    return None
+
+
+def _aliases(nodes) -> tuple[dict[str, str], dict[str, str], set[str]]:
+    """Local names for dynamic importers, for importer modules, and for TYPE_CHECKING."""
+    importers: dict[str, str] = {}
+    modules: dict[str, str] = {}
+    type_checking = {"TYPE_CHECKING"}
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in IMPORTER_MODULES:
+                    modules[alias.asname or alias.name] = alias.name
+        elif isinstance(node, ast.ImportFrom):
+            if node.module in IMPORTER_MODULES:
+                for alias in node.names:
+                    if alias.name in DYNAMIC_IMPORTERS:
+                        importers[alias.asname or alias.name] = alias.name
+            elif node.module == "typing":
+                for alias in node.names:
+                    if alias.name == "TYPE_CHECKING":
+                        type_checking.add(alias.asname or alias.name)
+    # Second pass: `load = importlib.import_module` style aliases need the maps above.
+    for node in nodes:
+        if not (isinstance(node, ast.Assign) and len(node.targets) == 1):
+            continue
+        target = node.targets[0]
+        if not isinstance(target, ast.Name):
+            continue
+        source = node.value
+        if isinstance(source, ast.Name):
+            canonical = importers.get(source.id)
+        elif isinstance(source, ast.Attribute) and source.attr in DYNAMIC_IMPORTERS:
+            owner = source.value
+            canonical = (
+                source.attr
+                if isinstance(owner, ast.Name)
+                and (modules.get(owner.id) or owner.id) in IMPORTER_MODULES
+                else None
+            )
+        else:
+            canonical = None
+        if canonical:
+            importers[target.id] = canonical
+    return importers, modules, type_checking
+
+
+def _is_type_checking(test: ast.expr, type_checking: set[str]) -> bool:
+    return (isinstance(test, ast.Name) and test.id in type_checking) or (
         isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
     )
 
 
-def _nodes(tree: ast.AST):
+def _nodes(tree: ast.AST, type_checking: set[str]):
     """Walk the tree, skipping `if TYPE_CHECKING:` bodies: those imports never run."""
     stack = [tree]
     while stack:
         node = stack.pop()
-        if isinstance(node, ast.If) and _is_type_checking(node.test):
+        if isinstance(node, ast.If) and _is_type_checking(node.test, type_checking):
             stack.extend(node.orelse)
             continue
         yield node
         stack.extend(ast.iter_child_nodes(node))
 
 
-def _importer_aliases(nodes) -> dict[str, str]:
-    """Local names that stand in for a dynamic importer, e.g. `load` for import_module."""
-    aliases: dict[str, str] = {}
-    for node in nodes:
-        if isinstance(node, ast.ImportFrom) and node.module in IMPORTER_SOURCES:
-            for alias in node.names:
-                if alias.name in DYNAMIC_IMPORTERS and alias.asname:
-                    aliases[alias.asname] = alias.name
-    return aliases
+def _importer_for(func: ast.expr, importers: dict[str, str], modules: dict[str, str]) -> str | None:
+    """The dynamic importer a call is bound to, if any.
 
-
-def _requested_module(call: ast.Call) -> str | None:
-    if call.args and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str):
-        return call.args[0].value
-    for keyword in call.keywords:
-        if (
-            keyword.arg in IMPORT_NAME_KEYWORDS
-            and isinstance(keyword.value, ast.Constant)
-            and isinstance(keyword.value.value, str)
-        ):
-            return keyword.value.value
+    A bare `import_module(...)` only counts when it was imported from importlib, and an
+    attribute call only when the receiver is importlib or builtins, so an unrelated
+    helper with the same name is not mistaken for one.
+    """
+    if isinstance(func, ast.Name):
+        if func.id == "__import__":
+            return "__import__"
+        return importers.get(func.id)
+    if isinstance(func, ast.Attribute) and func.attr in DYNAMIC_IMPORTERS:
+        owner = func.value
+        if isinstance(owner, ast.Name) and (modules.get(owner.id) or owner.id) in IMPORTER_MODULES:
+            return func.attr
     return None
 
 
-def imported_modules(path: Path) -> list[tuple[str, int]]:
+def _requested_module(call: ast.Call) -> str | None:
+    candidates = list(call.args)
+    candidates += [keyword.value for keyword in call.keywords if keyword.arg in IMPORT_NAME_KEYWORDS]
+    for candidate in candidates:
+        resolved = _constant_string(candidate)
+        if resolved is not None:
+            return resolved
+    return None
+
+
+def imported_modules(path: Path) -> list[tuple[str | None, int]]:
+    """Imports of one file. A None module means a dynamic import that cannot be resolved."""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    nodes = list(_nodes(tree))
-    aliases = _importer_aliases(nodes)
-    found: list[tuple[str, int]] = []
-    for node in nodes:
+    every_node = list(ast.walk(tree))
+    importers, modules, type_checking = _aliases(every_node)
+    found: list[tuple[str | None, int]] = []
+    for node in _nodes(tree, type_checking):
         if isinstance(node, ast.Import):
             found.extend((alias.name.split(".")[0], node.lineno) for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
@@ -124,15 +202,13 @@ def imported_modules(path: Path) -> list[tuple[str, int]]:
             if node.level == 0 and node.module:
                 found.append((node.module.split(".")[0], node.lineno))
         elif isinstance(node, ast.Call):
-            func = node.func
-            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
-            if name in aliases:
-                name = aliases[name]
-            if name not in DYNAMIC_IMPORTERS:
+            if _importer_for(node.func, importers, modules) is None:
                 continue
             requested = _requested_module(node)
-            # A relative name such as ".helpers" stays inside the plugin's own package.
-            if requested and not requested.startswith("."):
+            if requested is None:
+                found.append((None, node.lineno))
+            elif not requested.startswith("."):
+                # A relative name such as ".helpers" stays inside the plugin's package.
                 found.append((requested.split(".")[0], node.lineno))
     # Report in source order: the walk above is depth-first from a stack.
     found.sort(key=lambda item: item[1])
@@ -158,7 +234,10 @@ def violations(root: Path | None = None) -> list[str]:
     root = ROOT if root is None else root
     plugins = root / "plugins"
     allowlist = root / ".github" / "plugin-import-allowlist.txt"
-    allow = allowed_modules(allowlist)
+    try:
+        allow = allowed_modules(allowlist)
+    except ValueError as exc:
+        return [str(exc)]
     stdlib = set(sys.stdlib_module_names)
     out: list[str] = []
     for path in sorted(plugins.rglob("*.py")):
@@ -168,10 +247,25 @@ def violations(root: Path | None = None) -> list[str]:
         # that happens to sit under a directory named `tests` must still be scanned.
         if any(part in SKIP_DIRS for part in inside.parts):
             continue
+        if len(inside.parts) < 2:
+            # A loose .py directly under plugins/ belongs to no plugin package.
+            continue
         plugin_dir = plugins / inside.parts[0]
         local = local_module_names(plugin_dir)
         siblings = local - {plugin_dir.name}
-        for module, line in imported_modules(path):
+        try:
+            imports = imported_modules(path)
+        except SyntaxError as exc:
+            out.append(f"{rel}:{exc.lineno}: cannot parse this file ({exc.msg}); the import guard cannot check it.")
+            continue
+        for module, line in imports:
+            if module is None:
+                out.append(
+                    f"{rel}:{line}: dynamic import whose module name is not fixed at parse "
+                    "time; the guard cannot verify it. Import the module directly or pass a "
+                    "literal name."
+                )
+                continue
             if module in siblings:
                 # The plugin is loaded as a package, so a bare sibling import only works
                 # if the loader happens to put the plugin directory on sys.path. The
@@ -190,11 +284,6 @@ def violations(root: Path | None = None) -> list[str]:
                 + REMEDY.format(allowlist=allowlist.relative_to(root))
             )
     return out
-
-
-def test_no_undeclared_imports():
-    found = violations()
-    assert not found, "Undeclared plugin imports:\n" + "\n".join(found)
 
 
 def main() -> int:
