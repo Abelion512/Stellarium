@@ -27,3 +27,10 @@
 
 # Same synthetic classifier-regression canary resurfaced in the main-restore commit; exact commit/path/rule only.
 71f0e405ac74b6ba3612ef1b691018d922e946c7:plugins/pii_mask_abelion/tests/test_classifier_case_invariance.py:generic-api-key:87
+
+# PR #81: synthetic credential fixtures in the branch's first commit. The follow-up
+# commit assembles them at runtime, but history keeps the original lines.
+4953238409e00cd42e8e6dfa2735d987b4407e08:plugins/nebula/tests/test_credentials.py:generic-api-key:61
+4953238409e00cd42e8e6dfa2735d987b4407e08:plugins/nebula/tests/test_credentials.py:curl-auth-user:118
+# Same synthetic classifier canary already ignored at 579e8c4 and 3dd90ba, now seen at this commit.
+4953238409e00cd42e8e6dfa2735d987b4407e08:plugins/nebula/tests/test_classifier_case_invariance.py:generic-api-key:87
