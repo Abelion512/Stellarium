@@ -8,7 +8,8 @@ import random
 
 import pytest
 
-from nebula.guard import Guard, MARKER
+from nebula.guard import Guard, MARKER, TOKEN
+from nebula import _credentials as cred
 
 CANARY = "SyntheticPrivacyCanaryZ9x7Q5v3"
 EMAIL = "privacy.user@example.test"
@@ -177,3 +178,135 @@ def test_json_sensitive_pair_embedded_in_mixed_text_is_masked():
     assert "Please inspect this harmless preface." in wire
     assert "Keep this harmless suffix unchanged." in wire
     assert "benign-retained" in wire
+
+
+PATH_SECRET = "/home/u/secret123"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        {"password": PATH_SECRET},
+        json.dumps({"password": PATH_SECRET}),
+        f"password: {PATH_SECRET}",
+    ],
+)
+def test_path_valued_password_is_secret_not_restorable_path(content):
+    guard = Guard()
+    result = guard.required_policy(
+        "request", request=request_for(content), session_id="path-secret"
+    )
+    assert result.get("allow") is True, result
+    wire = decision_json(result)
+    assert PATH_SECRET not in wire
+    entries = list(guard.sessions["path-secret"].entries.values())
+    assert entries and all(entry.kind == "SECRET" for entry in entries), entries
+    assert any(entry.value == PATH_SECRET for entry in entries)
+    token = TOKEN.search(wire)[0]
+    restored = guard.tool_request(
+        "read_file", {"path": token}, session_id="path-secret"
+    )["args"]["path"]
+    assert restored == token
+
+
+@pytest.mark.parametrize(
+    ("content", "leak"),
+    [
+        ("password: alpha_beta_gamma", "alpha_beta_gamma"),
+        ("password: alpha.beta.gamma", "alpha.beta.gamma"),
+        ("password: secret", "secret"),
+        ("password: $ hunter2XYZabc", "hunter2XYZabc"),
+        ({"api_key": "https://example.com/abc123XYZ"}, "abc123XYZ"),
+        ({"password": "secret"}, "secret"),
+        (json.dumps({"api_key": "https://example.com/abc123XYZ"}), "abc123XYZ"),
+        (json.dumps({"password": "secret"}), "secret"),
+    ],
+)
+def test_secret_labeled_reference_looking_values_are_masked(content, leak):
+    result = Guard().required_policy(
+        "request", request=request_for(content), session_id="secret-reference"
+    )
+    assert result.get("allow") is True, result
+    assert leak not in decision_json(result), (content, result)
+
+
+@pytest.mark.parametrize("name", ["pass_word", "pass-word"])
+def test_pass_word_fields_are_secret_and_masked(name):
+    assert cred.classify_field(name) == "SECRET"
+    guard = Guard()
+    for content in (f"{name}: hunter2XYZabc123", {name: "hunter2XYZabc123"}):
+        result = guard.required_policy(
+            "request", request=request_for(content), session_id="pass-word"
+        )
+        assert result.get("allow") is True, result
+        assert "hunter2XYZabc123" not in decision_json(result), (name, content)
+
+
+def test_word_count_fields_are_not_secrets():
+    for name in ("password_word_count", "secret_word_count", "token_word_count", "word_count"):
+        assert cred.classify_field(name) is None, name
+
+
+@pytest.mark.parametrize(
+    "bare",
+    [
+        "sk-AbC123xYz9QwErTyUiOpAsDfGhJk12",
+        "pk_live_AbC123xYz9QwErTyUiOpAsDf",
+    ],
+)
+def test_bare_generic_prefixed_keys_are_masked(bare):
+    result = Guard().required_policy(
+        "request", request=request_for(f"using {bare} now"), session_id="bare-key"
+    )
+    assert result.get("allow") is True, result
+    assert bare not in decision_json(result)
+    masked_text, _ = cred.mask_credentials(f"using {bare} now")
+    assert bare not in masked_text
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "please reuse sessionid=abc123XYZ for this login",
+        "JSESSIONID=abc123XYZ; logged in",
+        {"sessionid": "abc123XYZ"},
+        {"jsessionid": "abc123XYZ"},
+        json.dumps({"sessionid": "abc123XYZ"}),
+    ],
+)
+def test_sessionid_material_is_denied_in_required_mode(content):
+    result = Guard().required_policy(
+        "request", request=request_for(content), session_id="sessionid-material"
+    )
+    assert result == {"allow": False, "reason": "session_material"}, result
+    assert "abc123XYZ" not in json.dumps(result, ensure_ascii=False)
+
+
+def test_generic_session_id_is_not_session_material():
+    assert Guard.session_material({"session_id": "abc123XYZ"}) is False
+    result = Guard().required_policy(
+        "request",
+        request=request_for({"session_id": "proc_12345"}),
+        session_id="ordinary-session-id",
+    )
+    assert result.get("allow") is True, result
+
+
+def test_short_secret_repeated_later_in_same_message_is_masked():
+    guard = Guard()
+    result = guard.required_policy(
+        "request",
+        request=request_for("password: ab1\nab1 again"),
+        session_id="short-secret-repeat",
+    )
+    assert result.get("allow") is True, result
+    wire = decision_json(result)
+    assert "ab1 again" not in wire
+    assert wire.count("<HG:") == 2
+    # Non-SECRET short values keep the repeat-rescan skip.
+    other = guard.required_policy(
+        "request",
+        request=request_for("username: a\na cat sat"),
+        session_id="short-secret-repeat",
+    )
+    assert "a cat sat" in decision_json(other)

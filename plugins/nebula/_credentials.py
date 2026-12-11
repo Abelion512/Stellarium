@@ -23,6 +23,8 @@ TOKEN_SHAPES = re.compile(
     r"sk-or-v1-[A-Za-z0-9]{20,}"            # OpenRouter
     r"|sk-ant-[A-Za-z0-9_\-]{20,}"          # Anthropic
     r"|sk-proj-[A-Za-z0-9_\-]{20,}"         # OpenAI project keys
+    r"|sk-[A-Za-z0-9_\-]{20,}"              # generic sk- keys
+    r"|[sp]k_live_[A-Za-z0-9_\-]{16,}"      # Stripe-style live keys (pk_live_/sk_live_)
     r"|[sp]k-lf-[A-Za-z0-9\-]{16,}"         # Langfuse secret/public key
     r"|hf_[A-Za-z0-9]{30,}"                 # Hugging Face
     r"|AIza[0-9A-Za-z_\-]{35}"              # Google API key
@@ -99,7 +101,7 @@ _NOT_VALUE_LAST = {"path", "file", "filename", "dir", "folder", "name", "label",
 _NOT_VALUE_ANY = {"count", "limit", "usage", "ttl", "expires", "expiry", "path", "file"}
 
 # Words that may follow the secret segment and still name the secret itself (secret_key, token_value, ...).
-_TAIL_OK = {"key", "value", "val", "str", "string", "text", "hex", "raw", "plain", "v1", "v2", "primary", "secondary"}
+_TAIL_OK = {"key", "value", "val", "str", "string", "text", "hex", "raw", "plain", "v1", "v2", "primary", "secondary", "word"}
 _CODE_WORDS = {"none", "str", "bool", "int", "float", "dict", "list", "bytes", "any", "optional", "callable",
                "self", "cls", "true", "false", "null", "undefined", "nil"}
 _SNAKE = re.compile(r"^_*[a-z]+(?:_[a-z]+)+_*$")
@@ -229,6 +231,13 @@ def _looks_like_reference(value: str) -> bool:
     return stripped.startswith("<") and bool(_ANGLE_PLACEHOLDER.fullmatch(stripped))
 
 
+def _secret_skip(value: str) -> bool:
+    """Only placeholders/env refs/foreign tokens skip a SECRET-labeled value."""
+    stripped = value.strip()
+    return (not stripped or stripped.startswith("${") or stripped.startswith("[REDACTED")
+            or "<HG:" in stripped or bool(_ANGLE_PLACEHOLDER.fullmatch(stripped)))
+
+
 def _label(kind: str) -> str:
     return "[REDACTED]_SECRET_FIELD" if kind == "SECRET" else "[REDACTED]_ID_FIELD"
 
@@ -240,7 +249,10 @@ def _mask_scalar(name: str, value: str) -> str | None:
         return None
     quote = value[0] if value[0] in "\"'" else ""
     inner = value[1:-1] if quote else value
-    if not inner or _looks_like_reference(inner) or inner.startswith("[REDACTED"):
+    if kind == "SECRET":
+        if _secret_skip(inner):
+            return None
+    elif not inner or _looks_like_reference(inner) or inner.startswith("[REDACTED"):
         return None
     if kind != "SECRET" and len(inner) < 4:
         return None
@@ -354,10 +366,12 @@ _AUTH_KEYS = frozenset({"authorization", "proxy-authorization"})
 
 def mask_value_for_key(key: str, value: str) -> tuple[str, int]:
     """Structured data: the field name is a separate dict key, so decide by key. (value, changes)."""
-    if not isinstance(value, str) or not value or _looks_like_reference(value):
+    if not isinstance(value, str) or not value:
         return value, 0
     low = key.lower()
     if low in _AUTH_KEYS:
+        if _secret_skip(value):
+            return value, 0
         scheme, _, rest = value.partition(" ")
         if rest and not rest.startswith("[REDACTED"):
             return f"{scheme} [REDACTED]_SECRET_FIELD", 1
@@ -365,4 +379,11 @@ def mask_value_for_key(key: str, value: str) -> tuple[str, int]:
     kind = classify_field(key)
     if kind is None:
         return value, 0
-    return ("[REDACTED]_SECRET_FIELD" if kind == "SECRET" else "[REDACTED]_ID_FIELD"), 1
+    if kind == "SECRET":
+        # Schema type shorthand ({"password": "string"}) is structure, not a value.
+        if _secret_skip(value) or value.strip().lower() in {"string", "number", "integer", "boolean", "object", "array"}:
+            return value, 0
+        return "[REDACTED]_SECRET_FIELD", 1
+    if _looks_like_reference(value):
+        return value, 0
+    return "[REDACTED]_ID_FIELD", 1

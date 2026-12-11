@@ -30,7 +30,7 @@ AUTH_KEYS = frozenset({'authorization', 'proxy-authorization'})
 MARKER = '[GUARD_WITHHELD]'
 JWT_MATERIAL = re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)?')
 COOKIE_HEADER = re.compile(r'(?im)^(?:Cookie|Set-Cookie)\s*:\s*[^\r\n]*[^\s=;]+=[^\s;]+')
-SESSION_ASSIGN = re.compile(r'(?im)^\s*(?:JSESSIONID|sessionid)\s*=\s*[^\s]+\s*$')
+SESSION_ASSIGN = re.compile(r'(?i)\b(?:JSESSIONID|sessionid)\s*=\s*[^\s]+')
 # Zero-width and bidirectional formatting characters can make a sensitive field
 # visually match while evading an ASCII classifier. If one occurs inside a
 # sensitive assignment/name, fail closed rather than attempt index-unsafe repair.
@@ -157,14 +157,22 @@ class Guard:
                 b=end
                 # Reference exclusions apply only to an entire scalar, never
                 # a password prefix. Ambiguous punctuation stays hidden.
+                # SECRET-labeled heads bypass reference exclusions entirely:
+                # only env refs, angle placeholders and <HG: tokens skip.
                 scalar=v.split()[0] if v.split() else ''
-                if not auth and (scalar=='$' or scalar.startswith('${') or scalar.startswith('<your-')):continue
-                if not auth and (scalar=='token,' or scalar=='token)'):continue
-                if not auth and v.strip().lower() in cred._CODE_WORDS:continue
-                if not auth and cred._looks_like_reference(v.strip()) and '<HG:' not in v:continue
-                if not auth and (cred._DOTTED.fullmatch(v.strip()) or cred._SNAKE.fullmatch(v.strip())) and not any(c.isdigit() for c in v):continue
+                if kind=='SECRET':
+                    if scalar.startswith('${') or scalar.startswith('<your-') or cred._ANGLE_PLACEHOLDER.fullmatch(v.strip()) or '<HG:' in v:continue
+                elif not auth:
+                    if scalar=='$' or scalar.startswith('${') or scalar.startswith('<your-'):continue
+                    if scalar=='token,' or scalar=='token)':continue
+                    if v.strip().lower() in cred._CODE_WORDS:continue
+                    if cred._looks_like_reference(v.strip()) and '<HG:' not in v:continue
+                    if (cred._DOTTED.fullmatch(v.strip()) or cred._SNAKE.fullmatch(v.strip())) and not any(c.isdigit() for c in v):continue
                 if v.endswith('.') and LABEL.fullmatch(name):b-=1
-            if not v or (not auth and cred._looks_like_reference(v)):continue
+            if not v:continue
+            if kind=='SECRET':
+                if v.strip().startswith('${') or cred._ANGLE_PLACEHOLDER.fullmatch(v.strip()) or '<HG:' in v:continue
+            elif not auth and cred._looks_like_reference(v):continue
             if kind=='PII' and name.lower()=='email' and not EMAIL.fullmatch(text[a:b]):kind='SECRET'
             add(a,b,kind)
         for m in re.finditer(r'(?i)(?:\bcurl\s+[^\n]*?-u\s+|\bmysql\s+[^\n]*?-p)([^\s]+)',text):add(*m.span(1),'SECRET')
@@ -257,7 +265,7 @@ class Guard:
         entries=list(s.entries.values())
         if len(entries)*len(text)>32_000_000:return MARKER
         for entry in entries:
-            if len(entry.value)<4:continue
+            if len(entry.value)<4 and entry.kind!='SECRET':continue
             start=0
             while entry.value and (i:=text.find(entry.value,start))>=0:
                 end=i+len(entry.value)
@@ -305,7 +313,10 @@ class Guard:
                 except (ValueError,TypeError):return self.text(obj,s)
             if (kind:=cred.classify_field(key)) or LABEL.fullmatch(key) or key.lower() in {'mongodb_uri','database_url','redis_url','connection_string'}:
                 if obj in s.entries:return obj
-                if obj and not cred._looks_like_reference(obj):return self.remember(s,obj,kind or ('SECRET' if key.lower() in {'mongodb_uri','database_url','redis_url','connection_string'} else 'PII'))
+                effective='SECRET' if key.lower() in {'mongodb_uri','database_url','redis_url','connection_string'} else kind or 'PII'
+                if effective=='SECRET':
+                    if obj and not cred._secret_skip(obj):return self.remember(s,obj,'SECRET')
+                elif obj and not cred._looks_like_reference(obj):return self.remember(s,obj,effective)
             return self.text(obj,s)
         if isinstance(obj,dict):
             if any(not isinstance(k,str) or self.spans(k) or _invisible_sensitive_name(k) for k in obj):
@@ -381,7 +392,7 @@ class Guard:
     def session_material(value,key='',path=()):
         # Structural credentials, not generic process/session identifiers. No
         # entropy threshold: even a one-character real cookie is sensitive.
-        sensitive={'cookie','cookies','set-cookie','set_cookie','localstorage','sessionstorage','storage_state','document.cookie'}
+        sensitive={'cookie','cookies','set-cookie','set_cookie','localstorage','sessionstorage','storage_state','document.cookie','sessionid','jsessionid'}
         schema = len(path)>=3 and path[0]=='tools' and isinstance(path[1],int) and path[2] in {'function','input_schema','parameters','parametersJsonSchema','functionDeclarations'}
         if not schema and str(key).lower() in sensitive and value not in (None,'',[],{}):return True
         if isinstance(value,dict):
@@ -390,7 +401,7 @@ class Guard:
         if isinstance(value,str):
             if JWT_MATERIAL.search(value):return True
             if schema:return False  # descriptions and JSON Schema are documentation
-            if COOKIE_HEADER.search(value) or SESSION_ASSIGN.fullmatch(value):return True
+            if COOKIE_HEADER.search(value) or SESSION_ASSIGN.search(value):return True
             try:
                 nested=json.loads(value)
             except (ValueError,TypeError):return False
