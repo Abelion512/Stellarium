@@ -186,20 +186,29 @@ def load_pr(number: int) -> dict:
     return pr
 
 
-def load_changed_files(number: int) -> set[str]:
-    """Paths a PR changes, so a rewritten trusted workflow cannot self-approve."""
+def load_changed_files(number: int) -> tuple[set[str], set[str]]:
+    """(every touched path, destination paths) a PR changes.
+
+    The full set (old + new names) feeds trust/tamper checks so a rewritten
+    or renamed trusted workflow cannot self-approve. Destinations alone feed
+    docs-only classification, so renaming a code file to a docs path is
+    docs-only, matching what CI runs on the head tree.
+    """
     files = api_pages(repo_path("/pulls/" + str(number) + "/files"), "files")
     if len(files) >= FILES_API_LIMIT:
         # GitHub stops listing at this many files, so a workflow edit could hide
         # past the cut. Fail closed instead of trusting a partial list.
         raise GateError("PR changes " + str(FILES_API_LIMIT) + " or more files; the file list may be incomplete")
     paths: set[str] = set()
+    destinations: set[str] = set()
     for item in files:
+        # A rename lists the new path only, so keep the old one too.
+        if isinstance(item.get("filename"), str):
+            destinations.add(item["filename"])
         for key in ("filename", "previous_filename"):
-            # A rename lists the new path only, so keep the old one too.
             if isinstance(item.get(key), str):
                 paths.add(item[key])
-    return paths
+    return paths, destinations
 
 
 def load_checks(head_sha: str) -> list[dict]:
@@ -375,7 +384,8 @@ def is_gate_self(check: dict, cache: dict[str, str], workflows: dict[str, str] |
 
 def evaluate(pr: dict, checks: list[dict], threads: list[dict], reviews: list[dict],
              workflows: dict[str, str] | None = None,
-             changed_files: frozenset[str] | set[str] = frozenset()) -> tuple[bool, list[str]]:
+             changed_files: frozenset[str] | set[str] = frozenset(),
+             destination_files: frozenset[str] | set[str] | None = None) -> tuple[bool, list[str]]:
     reasons: list[str] = []
     self_cache: dict[str, str] = {}
     checks = [item for item in checks
@@ -411,7 +421,10 @@ def evaluate(pr: dict, checks: list[dict], threads: list[dict], reviews: list[di
     # Matrix checks exist only when a non-docs change selects them, so an
     # absent one means the job never ran. Require at least one trusted,
     # successful check per prefix so deleting a matrix cannot green the gate.
-    if any(not is_docs_only_change(path) for path in changed_files):
+    # Docs-only uses destination paths only; trust checks above keep using
+    # changed_files (old + new), so a renamed workflow still counts as changed.
+    docs_paths = changed_files if destination_files is None else destination_files
+    if any(not is_docs_only_change(path) for path in docs_paths):
         for prefix in DYNAMIC_SOURCES:
             matches = [item for item in checks
                        if str(item.get("name") or "").startswith(prefix)]
@@ -585,8 +598,10 @@ def run_one(number: int, known_sha: str | None = None) -> bool:
         publish_blocking(head_sha, "merge gate could not be marked pending: " + str(exc), number)
         raise
     try:
+        changed, destinations = load_changed_files(number)
         ok, reasons = evaluate(pr, load_checks(head_sha), load_threads(number),
-                               load_reviews(number), changed_files=load_changed_files(number))
+                               load_reviews(number), changed_files=changed,
+                               destination_files=destinations)
     except (GateError, OSError, ValueError, json.JSONDecodeError) as exc:
         publish_blocking(head_sha, "merge gate evaluation failed: " + str(exc), number)
         raise

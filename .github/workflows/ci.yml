@@ -268,7 +268,7 @@ jobs:
             # No requirements file: the glob stays literal, so test for a real
             # file inside the loop instead of `[ -f ] &&` which exits 1 under -e.
             if [ -f "$f" ]; then
-              python -m pip install --only-binary ':all:' -r "$f"
+              python -m pip install -r "$f"
             fi
           done
       - name: dependency-floor parser unit tests
