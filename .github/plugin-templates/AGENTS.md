@@ -3,6 +3,10 @@
 Replace `PLUGIN_ID` with the plugin's catalog id everywhere in this file. Keep this
 file in the plugin folder; root `AGENTS.md` stays plugin-neutral.
 
+Rules that apply to every plugin (judgment, safety, PR workflow) live in the root
+`AGENTS.md` and are not repeated here. This file holds only what is specific to
+PLUGIN_ID: pins, commands, and plugin-local conventions.
+
 ## Identity
 
 - Folder, manifest `name`, and `hermes.json` id must all be `PLUGIN_ID`.
@@ -20,17 +24,6 @@ python -m pytest "$P/tests" -q
 
 For host-dependent behavior, describe the pinned E2E command here and keep the
 pin in `e2e/host.json`. Do not run full E2E unless needed.
-
-## Rules
-
-- Test data is synthetic and local-only. Never paste real secrets, cookies, map
-  values, or account identifiers into code, docs, skills, or prompts.
-- Do not claim the plugin makes stock Hermes, a laptop, or a provider "safe".
-  Report the exact verified commit, tested paths, and known gaps.
-- Every behavior change updates code, `docs/USAGE.md` status, and the matching
-  test or E2E in the same commit.
-- Do not change another plugin's files to make this one pass.
-- Open a PR for every change; never push directly to `main`.
 
 ## Local references
 
