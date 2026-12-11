@@ -55,9 +55,11 @@ CI prove behavior on a runtime the plugin never runs on.
   Never bump them on their own; re-pin only after the pinned Hermes core moves, and
   record the new versions in the plugin's `docs/VALIDATION.md`.
 
-Dependabot cannot see the host pins, so it will try to bump them. They are listed under
-`ignore:` in `.github/dependabot.yml`. If you need a different runtime, change the
-managed env first, not the test file.
+Python requirements are not currently monitored by Dependabot (`.github/dependabot.yml`
+covers npm and github-actions only), so Dependabot will not bump the host pins.
+Adding a Python ecosystem requires restoring intended `ignore:` rules for the host
+pins there. If you need a different runtime, change the managed env first, not the
+test file.
 
 A floor is a security claim: `aiohttp>=3.10,<4` says 3.10 is acceptable, and pip resolves
 to the newest allowed version, so a plain `pip-audit -r` never sees that the floor is
