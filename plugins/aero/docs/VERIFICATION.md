@@ -53,6 +53,40 @@ values are negative controls. This tests behavior, not model selection.
 - Full Aero + Nebula regression run on supported Python 3.14: 442 passed,
   8 runtime-dependent skips. This includes the Aero contract tests above.
 
+## Repository guards
+
+Two static checks cover the two failure modes the eval runs kept hitting. Both are
+plain Python with no dependencies beyond the standard library.
+
+```sh
+python3 .github/scripts/check_plugin_imports.py
+python3 -m pytest plugins/aero/tests/test_directive_contract_drift.py -q
+```
+
+`.github/scripts/check_plugin_imports.py` reads every module under `plugins/<name>/`
+and fails on an import the plugin does not declare in
+`.github/plugin-import-allowlist.txt`. An allowlist line is `MODULE` (allowed from
+any plugin file) or `MODULE path/prefix/` (allowed only from files under that prefix);
+a duplicate entry for one module is an error, because otherwise the second line
+silently widens the first one's scope. The check reads `import` and `from` statements,
+`importlib.import_module(...)` and `__import__(...)`, folds constant names
+(`"reg" + "ex"`, f-strings) and follows aliases (`import importlib as il`,
+`from importlib import import_module`, `load = importlib.import_module`). A call it
+cannot resolve to a constant is reported as "cannot verify" instead of passing
+silently, `if TYPE_CHECKING:` bodies are skipped, a file it cannot parse is reported
+with path and line while the remaining files are still checked, and a loose `.py`
+file sitting directly under `plugins/` is skipped. Each plugin's suite runs the same
+check (`plugins/aero/tests/test_plugin_imports.py`,
+`plugins/nebula/tests/test_repo_import_guard.py`) because CI selects plugin suites by
+changed paths; `test_every_plugin_suite_runs_the_import_guard` fails when a plugin has
+no copy.
+
+`plugins/aero/tests/test_directive_contract_drift.py` reads the kinds from the
+renderer's own dispatch code and compares them with `docs/directive-contract.json`, so
+a kind added to one side and not the other fails by name. Its scanner drops comments,
+treats plain string literals as single tokens, and scans a template literal's `${...}`
+as code, including nested templates and braces inside strings or comments.
+
 ## Map browser harness (network-dependent, not in `npm test`)
 
 `tests/runtime/map-browser.mjs` renders the map entry through the committed
