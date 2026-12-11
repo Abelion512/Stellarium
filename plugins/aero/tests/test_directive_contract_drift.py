@@ -6,6 +6,10 @@ untouched, so the only failure they saw was a bare `assertEqual(set, expected)` 
 hint about what to do. This guard reports the drift by name and tells you the exact
 files to update.
 
+Kinds are read from real renderer dispatch, not from raw source text: the file is
+tokenised so a `kind === 'x'` left behind in a comment or inside a string literal does
+not count as implemented, and both quote styles count.
+
 Run: python -m unittest plugins.aero.tests.test_directive_contract_drift -v
 """
 
@@ -19,9 +23,21 @@ PLUGIN = ROOT / "plugins" / "aero"
 CONTRACT = PLUGIN / "docs" / "directive-contract.json"
 SOURCE = PLUGIN / "desktop" / "src" / "aero-baseline.js"
 
-# A bare `kind === 'x'` branch. The lookbehind skips `typeof attrs.kind === 'string'`,
-# which is a type check, not a card kind.
-KIND_RE = re.compile(r"(?<![\w.])kind === '([a-z][a-z0-9_-]*)'")
+KIND_NAME_RE = re.compile(r"[a-z][a-z0-9_-]*")
+
+# Comments are dropped; string literals are kept whole so text inside them cannot look
+# like a comparison; identifiers and the strict-equality operator are the only other
+# tokens that matter.
+TOKEN_RE = re.compile(
+    r"""
+      (?P<comment>//[^\n]*|/\*.*?\*/)
+    | (?P<string>'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`)
+    | (?P<ident>[A-Za-z_$][\w$]*)
+    | (?P<op>===|==|!==|!=)
+    | (?P<other>.)
+    """,
+    re.VERBOSE | re.DOTALL,
+)
 
 FIX = (
     "Fix: add the kind to {contract} with an `attrs` list and a one-line "
@@ -30,8 +46,49 @@ FIX = (
 )
 
 
+def _tokens(source_text):
+    return [
+        (m.lastgroup, m.group())
+        for m in TOKEN_RE.finditer(source_text)
+        if m.lastgroup != "comment" and not m.group().isspace()
+    ]
+
+
 def implemented_kinds(source_text):
-    return set(KIND_RE.findall(source_text))
+    tokens = _tokens(source_text)
+    kinds = set()
+    for i, (kind, value) in enumerate(tokens):
+        if kind != "ident" or value != "kind":
+            continue
+        # `attrs.kind === 'string'` is a property access and `typeof kind === 'string'`
+        # is a type check; neither is a card kind branch.
+        if i and tokens[i - 1] == ("other", "."):
+            continue
+        if i and tokens[i - 1] == ("ident", "typeof"):
+            continue
+        if (
+            i + 2 < len(tokens)
+            and tokens[i + 1] == ("op", "===")
+            and tokens[i + 2][0] == "string"
+        ):
+            name = tokens[i + 2][1][1:-1]
+            if KIND_NAME_RE.fullmatch(name):
+                kinds.add(name)
+    return kinds
+
+
+def _entry_is_incomplete(meta):
+    if not isinstance(meta, dict):
+        return True
+    attrs = meta.get("attrs")
+    if not isinstance(attrs, list) or not attrs:
+        return True
+    if not all(isinstance(attr, str) and attr.strip() for attr in attrs):
+        return True
+    description = meta.get("description")
+    return not (
+        isinstance(description, str) and description.strip() and "\n" not in description
+    )
 
 
 def drift(source_text, contract):
@@ -41,9 +98,7 @@ def drift(source_text, contract):
     incomplete = [
         name
         for name, meta in contract.get("kinds", {}).items()
-        if not isinstance(meta, dict)
-        or not meta.get("attrs")
-        or not str(meta.get("description", "")).strip()
+        if _entry_is_incomplete(meta)
     ]
     return implemented - documented, documented - implemented, sorted(incomplete)
 
@@ -117,6 +172,42 @@ class DirectiveContractDriftGuardTests(unittest.TestCase):
         source = "if (kind === 'timeline') {}"
         contract = {"kinds": {"timeline": {"attrs": ["events"], "description": "ordered"}}}
         self.assertEqual(drift(source, contract), (set(), set(), []))
+
+    def test_double_quoted_kind_counts_as_implemented(self):
+        source = 'if (kind === "timeline") {}'
+        missing, _, _ = drift(source, {"kinds": {}})
+        self.assertEqual(missing, {"timeline"})
+
+    def test_kind_only_in_a_comment_is_not_implemented(self):
+        source = "// if (kind === 'timeline') {}\nif (kind === 'table') {}"
+        contract = {"kinds": {"table": {"attrs": ["rows"], "description": "rows"}}}
+        missing, orphan, _ = drift(source, contract)
+        self.assertEqual(missing, set())
+        self.assertEqual(orphan, set())
+
+    def test_kind_only_in_a_string_is_not_implemented(self):
+        source = "const example = \"kind === 'timeline'\";\nif (kind === 'table') {}"
+        missing, _, _ = drift(source, {"kinds": {}})
+        self.assertEqual(missing, {"table"})
+
+    def test_property_access_and_typeof_checks_are_not_kinds(self):
+        source = (
+            "if (typeof kind === 'string') {}\n"
+            "if (attrs.kind === 'string') {}\n"
+        )
+        self.assertEqual(implemented_kinds(source), set())
+
+    def test_malformed_attrs_and_multiline_description_are_incomplete(self):
+        source = "if (kind === 'table') {}"
+        contract = {
+            "kinds": {
+                "table": {"attrs": "rows", "description": "rows"},
+                "chart": {"attrs": ["labels"], "description": "line one\nline two"},
+                "map": {"attrs": [""], "description": "places"},
+            }
+        }
+        _, _, incomplete = drift(source, contract)
+        self.assertEqual(incomplete, ["chart", "map", "table"])
 
 
 if __name__ == "__main__":
