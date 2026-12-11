@@ -131,8 +131,9 @@ class MergeGateTest(unittest.TestCase):
                    {"filename": "a.py"}]
         with patch.object(merge_gate, "api_pages", return_value=listing), \
                 patch.object(merge_gate, "repo_path", side_effect=lambda suffix: suffix):
-            paths = merge_gate.load_changed_files(1)
+            paths, destinations = merge_gate.load_changed_files(1)
         self.assertEqual(paths, {"new/merge-gate.yml", merge_gate.GATE_WORKFLOW, "a.py"})
+        self.assertEqual(destinations, {"new/merge-gate.yml", "a.py"})
         capped = [{"filename": "f" + str(index)} for index in range(merge_gate.FILES_API_LIMIT)]
         with patch.object(merge_gate, "api_pages", return_value=capped), \
                 patch.object(merge_gate, "repo_path", side_effect=lambda suffix: suffix):
@@ -312,6 +313,34 @@ class MergeGateTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(any("plugin (plugins/" in reason for reason in reasons), reasons)
 
+    def test_root_readme_only_diff_does_not_require_dynamic_checks(self):
+        checks, threads, reviews = green_inputs()
+        ok, reasons = evaluate(pr(), checks, threads, reviews, workflows=workflows_for(checks),
+                               changed_files={"README.md"})
+        self.assertTrue(ok, reasons)
+
+    def test_rename_to_docs_path_does_not_require_dynamic_checks(self):
+        # Destination-only classification: the old code path in changed_files
+        # must not make a rename-to-docs PR look non-docs.
+        checks, threads, reviews = green_inputs()
+        ok, reasons = evaluate(
+            pr(), checks, threads, reviews, workflows=workflows_for(checks),
+            changed_files={"plugins/nebula/old.py", "docs/nebula.md"},
+            destination_files={"docs/nebula.md"})
+        self.assertTrue(ok, reasons)
+
+    def test_renamed_workflow_still_counts_as_changed_for_trust(self):
+        # Tamper checks keep seeing the old path even when the destination
+        # is a docs path.
+        checks, threads, reviews = green_inputs()
+        ok, reasons = evaluate(
+            pr(), checks, threads, reviews, workflows=workflows_for(checks),
+            changed_files={".github/workflows/pr-title.yml", "docs/pr-title.md"},
+            destination_files={"docs/pr-title.md"})
+        self.assertFalse(ok)
+        self.assertTrue(any("untrusted or unsuccessful check: Validate PR title" in reason
+                            for reason in reasons), reasons)
+
 
 class MergeGateApiTest(unittest.TestCase):
     """Synthetic API responses only: no network calls."""
@@ -384,7 +413,7 @@ class MergeGateApiTest(unittest.TestCase):
                           side_effect=lambda *a: calls.append("read") or []), \
              patch.object(merge_gate, "load_threads", return_value=[]), \
              patch.object(merge_gate, "load_reviews", return_value=[]), \
-             patch.object(merge_gate, "load_changed_files", return_value=set()), \
+             patch.object(merge_gate, "load_changed_files", return_value=(set(), set())), \
              patch.object(merge_gate, "publish", side_effect=lambda *a: calls.append("publish")):
             merge_gate.run_one(1)
         self.assertEqual(calls, ["pending", "read", "publish"])
