@@ -112,6 +112,14 @@ class Guard:
         s.entries[token]=Entry(value,kind);s.reverse[key]=token;s.size+=size
         return token
 
+    @staticmethod
+    def _snapshot_session(s):
+        return ({t:Entry(e.value,e.kind) for t,e in s.entries.items()},dict(s.reverse),s.size)
+
+    @staticmethod
+    def _restore_session(s,snap):
+        s.entries,s.reverse,s.size=snap
+
     def spans(self,text):
         if len(text)>131_072:return [(0,len(text),'SECRET')]
         spans=[]
@@ -161,7 +169,7 @@ class Guard:
                 # only env refs, angle placeholders and <HG: tokens skip.
                 scalar=v.split()[0] if v.split() else ''
                 if kind=='SECRET':
-                    if scalar.startswith('${') or scalar.startswith('<your-') or cred._ANGLE_PLACEHOLDER.fullmatch(v.strip()) or '<HG:' in v:continue
+                    if cred._secret_skip(v):continue
                 elif not auth:
                     if scalar=='$' or scalar.startswith('${') or scalar.startswith('<your-'):continue
                     if scalar=='token,' or scalar=='token)':continue
@@ -171,7 +179,7 @@ class Guard:
                 if v.endswith('.') and LABEL.fullmatch(name):b-=1
             if not v:continue
             if kind=='SECRET':
-                if v.strip().startswith('${') or cred._ANGLE_PLACEHOLDER.fullmatch(v.strip()) or '<HG:' in v:continue
+                if cred._secret_skip(v):continue
             elif not auth and cred._looks_like_reference(v):continue
             if kind=='PII' and name.lower()=='email' and not EMAIL.fullmatch(text[a:b]):kind='SECRET'
             add(a,b,kind)
@@ -282,7 +290,7 @@ class Guard:
                     start=end
         return text
 
-    def walk(self,obj,s,key='',depth=0):
+    def walk(self,obj,s,key='',depth=0,path=()):
         if depth>64:return MARKER
         if isinstance(obj,str):
             self.remaining-=len(obj)
@@ -306,16 +314,19 @@ class Guard:
                 except (ValueError,TypeError,RecursionError):
                     parsed=None
                 if isinstance(parsed,(dict,list)):
-                    masked=self.walk(parsed,s,key,depth+1)
+                    masked=self.walk(parsed,s,key,depth+1,path)
                     if masked != parsed:return json.dumps(masked,ensure_ascii=False)
             if key=='arguments':
-                try:return json.dumps(self.walk(json.loads(obj),s,depth=depth+1),ensure_ascii=False)
+                try:return json.dumps(self.walk(json.loads(obj),s,depth=depth+1,path=path),ensure_ascii=False)
                 except (ValueError,TypeError):return self.text(obj,s)
             if (kind:=cred.classify_field(key)) or LABEL.fullmatch(key) or key.lower() in {'mongodb_uri','database_url','redis_url','connection_string'}:
                 if obj in s.entries:return obj
                 effective='SECRET' if key.lower() in {'mongodb_uri','database_url','redis_url','connection_string'} else kind or 'PII'
                 if effective=='SECRET':
-                    if obj and not cred._secret_skip(obj):return self.remember(s,obj,'SECRET')
+                    if obj and not cred._secret_skip(obj):
+                        # Schema type shorthand is structure only inside a schema definition.
+                        if cred._is_schema_path(path) and obj.strip().lower() in cred._SCHEMA_TYPES:return obj
+                        return self.remember(s,obj,'SECRET')
                 elif obj and not cred._looks_like_reference(obj):return self.remember(s,obj,effective)
             return self.text(obj,s)
         if isinstance(obj,dict):
@@ -324,18 +335,24 @@ class Guard:
             if obj.get('type') in {'image_url','input_image','image','audio','input_audio','file','input_file'}:
                 return {'type':'text','text':'[GUARD_WITHHELD_MEDIA: cover sensitive content locally]'}
             pair=obj.get('name')
-            return {k:self.walk(v,s,pair if k=='value' and isinstance(pair,str) and (cred.classify_field(pair) or pair.lower() in AUTH_KEYS) else key if k in VALUE_KEYS and cred.classify_field(key) else k,depth+1) for k,v in obj.items() if isinstance(k,str)}
-        if isinstance(obj,(list,tuple)):return [self.walk(v,s,key,depth+1) for v in obj]
-        if obj is None or isinstance(obj,(bool,int,float)):return obj
+            return {k:self.walk(v,s,pair if k=='value' and isinstance(pair,str) and (cred.classify_field(pair) or pair.lower() in AUTH_KEYS) else key if k in VALUE_KEYS and cred.classify_field(key) else k,depth+1,path+(k,)) for k,v in obj.items() if isinstance(k,str)}
+        if isinstance(obj,(list,tuple)):return [self.walk(v,s,key,depth+1,path+(i,)) for i,v in enumerate(obj)]
+        if isinstance(obj,(int,float)) and not isinstance(obj,bool):
+            if isinstance(key,str) and (key.lower() in AUTH_KEYS or cred.classify_field(key)=='SECRET' or key.lower() in {'mongodb_uri','database_url','redis_url','connection_string'}):
+                return self.remember(s,str(obj),'SECRET')
+            return obj
+        if obj is None or isinstance(obj,bool):return obj
         return MARKER  # SDK objects and bytes are never silently forwarded.
 
     def request(self,request,session_id='',**kwargs):
         with self.lock:
+            s=None;snap=None
             try:
-                s=self.session(session_id)
+                s=self.session(session_id);snap=self._snapshot_session(s)
                 self.remaining=262_144
                 return {'request':self.walk(request,s)}
             except Exception:
+                if s is not None and snap is not None:self._restore_session(s,snap)
                 # Do not raise into Hermes' skip-and-send-original request handler.
                 return {'request':self.withheld_request(request)}
 
@@ -346,6 +363,7 @@ class Guard:
 
     def required_policy(self,phase,**payload):
         if phase=='request':
+            session=None;snap=None
             try:
                 with self.lock:
                     request=payload['request']
@@ -363,16 +381,23 @@ class Guard:
                     if re.search(r'<HG:',raw,re.I):
                         tokens=TOKEN.findall(raw)
                         if re.search(r'<HG:',TOKEN.sub('',raw),re.I) or any(t not in session.entries for t in tokens):return {'allow':False,'reason':'unknown_placeholder'}
+                    snap=self._snapshot_session(session)
                     result=self.walk(request,session)
                     # Any unsupported field, malformed token, work cap, media or
                     # structure that needed withholding denies the entire request.
                     wire=json.dumps(result,ensure_ascii=False)
-                    if '[GUARD_WITHHELD_MEDIA:' in wire:return {'allow':False,'reason':'media'}
-                    if MARKER in wire:return {'allow':False,'reason':'capacity' if len(session.entries)>=self.limits[1] or session.size>=self.limits[2] else 'unsupported_content'}
-                    if self.controls_changed(request,result):return {'allow':False}
+                    if '[GUARD_WITHHELD_MEDIA:' in wire:self._restore_session(session,snap);return {'allow':False,'reason':'media'}
+                    if MARKER in wire:
+                        reason='capacity' if len(session.entries)>=self.limits[1] or session.size>=self.limits[2] else 'unsupported_content'
+                        self._restore_session(session,snap);return {'allow':False,'reason':reason}
+                    if self.controls_changed(request,result):self._restore_session(session,snap);return {'allow':False}
                     return {'allow':True,'request':result}
-            except (TypeError,ValueError):return {'allow':False,'reason':'unsupported_content'}
-            except Exception:return {'allow':False,'reason':'internal'}
+            except (TypeError,ValueError):
+                if session is not None and snap is not None:self._restore_session(session,snap)
+                return {'allow':False,'reason':'unsupported_content'}
+            except Exception:
+                if session is not None and snap is not None:self._restore_session(session,snap)
+                return {'allow':False,'reason':'internal'}
         if phase=='tool':
             try:
                 result=self.tool_request(payload['tool_name'],payload['args'],session_id=payload['session_id'])

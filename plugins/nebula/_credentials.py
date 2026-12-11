@@ -24,7 +24,7 @@ TOKEN_SHAPES = re.compile(
     r"|sk-ant-[A-Za-z0-9_\-]{20,}"          # Anthropic
     r"|sk-proj-[A-Za-z0-9_\-]{20,}"         # OpenAI project keys
     r"|sk-[A-Za-z0-9_\-]{20,}"              # generic sk- keys
-    r"|[sp]k_live_[A-Za-z0-9_\-]{16,}"      # Stripe-style live keys (pk_live_/sk_live_)
+    r"|sk_live_[A-Za-z0-9_\-]{16,}"         # Stripe secret live keys (pk_live_ is public)
     r"|[sp]k-lf-[A-Za-z0-9\-]{16,}"         # Langfuse secret/public key
     r"|hf_[A-Za-z0-9]{30,}"                 # Hugging Face
     r"|AIza[0-9A-Za-z_\-]{35}"              # Google API key
@@ -58,6 +58,7 @@ DISCORD_TOKEN = re.compile(r"\b[MNO][A-Za-z0-9_\-]{23,25}\.[A-Za-z0-9_\-]{6}\.[A
 # enable a match — a failed position fails once, not once per name length.
 _NAME = r"(?>[A-Za-z](?:[A-Za-z0-9_.\-]|%(?:25)?(?:5[Ff]|2[DdEe])){1,63})"  # %5F / %2D / %2E: URL-encoded _ - .
 _VALUE = (r"(?:\"[^\"\n]{1,512}\"|'[^'\n]{1,512}'"  # quoted scalar: whole, spaces included
+          r"|\$\{[^}]*\}[^\s\"',;&<>{}\[\]()]*"  # env ref (complete ones skip in _mask_scalar)
           r"|[^\s\"',;&<>{}\[\]()/$=][^\s\"',;&<>{}\[\]()]*)")
 _ASSIGN = re.compile(
     rf"(?P<name>{_NAME})"
@@ -70,7 +71,8 @@ _LINE = re.compile(
 )
 # CLI flags: --password hunter2, --api-key=abc, --password "my pass phrase".
 _FLAG = re.compile(
-    rf"(?P<name>--[A-Za-z][A-Za-z0-9\-]{{1,40}})(?P<sep>[ =])(?P<value>\"[^\"\n]{{1,512}}\"|'[^'\n]{{1,512}}'"
+    r"(?P<name>--[A-Za-z][A-Za-z0-9\-]{1,40})(?P<sep>[ =])(?P<value>\"[^\"\n]{1,512}\"|'[^'\n]{1,512}'"
+    r"|\$\{[^}]*\}[^\s\"',;&<>{}\[\]()]*"
     r"|[^\s\"',;&<>{}\[\]()-][^\s\"',;&<>{}\[\]()]*)"
 )
 
@@ -95,7 +97,7 @@ _COUNTER_PREV = {"max", "min", "num", "total", "input", "output", "completion", 
 # Names that describe a location, size or kind, not the credential itself
 # (``token_path``, ``secret_file``, ``api_key_name``, ``token_count``, ``password_policy``).
 _NOT_VALUE_LAST = {"path", "file", "filename", "dir", "folder", "name", "label", "type", "env", "var",
-                   "header", "field", "prefix", "location", "policy", "mode", "format", "kind",
+                   "header", "prefix", "location", "policy", "mode", "format", "kind",
                    "length", "len", "count", "limit", "usage", "ttl", "expires", "expiry", "required",
                    "enabled", "hint", "manager", "field", "page", "wiki", "docs", "doc"}
 _NOT_VALUE_ANY = {"count", "limit", "usage", "ttl", "expires", "expiry", "path", "file"}
@@ -231,11 +233,30 @@ def _looks_like_reference(value: str) -> bool:
     return stripped.startswith("<") and bool(_ANGLE_PLACEHOLDER.fullmatch(stripped))
 
 
+_REDACTED_COMPLETE = frozenset({
+    "[REDACTED]", "[REDACTED]_SECRET_FIELD", "[REDACTED]_ID_FIELD", "[REDACTED]_TOKEN",
+    "[REDACTED]_TELEGRAM_TOKEN", "[REDACTED]_DISCORD_TOKEN", "[REDACTED]_PRIVATE_KEY",
+})
+_HG_TOKEN = re.compile(r"<HG:[0-9a-f]{24}:[0-9a-f]{24}>")
+_ENV_REF = re.compile(r"\$\{[^}]*\}")
+_SCHEMA_TYPES = frozenset({"string", "number", "integer", "boolean", "object", "array"})
+_SCHEMA_PATH_KEYS = frozenset({"input_schema", "parameters", "parametersJsonSchema", "functionDeclarations", "schema"})
+_SCHEMA_CONTAINER_KEYS = frozenset({"function", "input_schema", "parameters", "parametersJsonSchema", "functionDeclarations"})
+
+
+def _is_schema_path(path) -> bool:
+    """True inside an actual tool-schema definition (tools[i] container or schema key)."""
+    if any(isinstance(part, str) and part in _SCHEMA_PATH_KEYS for part in path):
+        return True
+    return (len(path) >= 3 and path[0] == "tools" and isinstance(path[1], int)
+            and path[2] in _SCHEMA_CONTAINER_KEYS)
+
+
 def _secret_skip(value: str) -> bool:
-    """Only placeholders/env refs/foreign tokens skip a SECRET-labeled value."""
+    """Only COMPLETE placeholders/env refs/tokens skip a SECRET-labeled value."""
     stripped = value.strip()
-    return (not stripped or stripped.startswith("${") or stripped.startswith("[REDACTED")
-            or "<HG:" in stripped or bool(_ANGLE_PLACEHOLDER.fullmatch(stripped)))
+    return (not stripped or stripped in _REDACTED_COMPLETE or bool(_ENV_REF.fullmatch(stripped))
+            or bool(_HG_TOKEN.fullmatch(stripped)) or bool(_ANGLE_PLACEHOLDER.fullmatch(stripped)))
 
 
 def _label(kind: str) -> str:
@@ -284,7 +305,40 @@ def _looks_like_code(m: re.Match) -> bool:
     return False
 
 
+def _structural_code(m: re.Match) -> bool:
+    """Strong code signals that still win over a SECRET label: spaced ``=``
+    assignment, calls/indexing, same-name or type-annotation values."""
+    value = m.group("value")
+    if value[:1] in "\"'":
+        return False
+    value = value.rstrip("`*.…,")
+    if not value or value[0] == "…":
+        return True
+    if value.lower() == m.group("name").lower().split("%")[0]:
+        return True
+    if value.lower().startswith(("your_", "your-")):  # documentation placeholder value
+        return True
+    sep = m.group("sep")
+    if sep[:1] == " " and "=" in sep:
+        return True
+    nxt = m.string[m.end():m.end() + 2]
+    if nxt[:1] in ("(", ")", "["):
+        return True
+    if nxt and nxt[:1] in ",}" and _IDENT.match(value) and not any(c.isdigit() for c in value):
+        return True
+    if _DOTTED.match(value) and value.startswith(("self.", "cls.")):
+        return True
+    if value.lower() in _CODE_WORDS:
+        following = m.string[m.end():].lstrip()
+        if (following and following[:1] in ("|", "=")) or nxt[:1] in (",", ")"):
+            return True
+    return False
+
+
 def _sub_assign(m: re.Match) -> str:
+    if classify_field(unquote(unquote(m.group("name")))) == "SECRET" and not _structural_code(m):
+        new = _mask_scalar(m.group("name"), m.group("value"))
+        return m.group(0) if new is None else f"{m.group('name')}{m.group('sep')}{new}"
     if _looks_like_code(m):
         return m.group(0)
     new = _mask_scalar(m.group("name"), m.group("value"))
@@ -364,8 +418,14 @@ def mask_credentials(text: str) -> tuple[str, int]:
 _AUTH_KEYS = frozenset({"authorization", "proxy-authorization"})
 
 
-def mask_value_for_key(key: str, value: str) -> tuple[str, int]:
+def mask_value_for_key(key: str, value, schema: bool = False) -> tuple[str, int]:
     """Structured data: the field name is a separate dict key, so decide by key. (value, changes)."""
+    if isinstance(value, bool) or value is None:
+        return value, 0
+    if isinstance(value, (int, float)):
+        if isinstance(key, str) and (key.lower() in _AUTH_KEYS or classify_field(key) == "SECRET"):
+            return "[REDACTED]_SECRET_FIELD", 1
+        return value, 0
     if not isinstance(value, str) or not value:
         return value, 0
     low = key.lower()
@@ -373,15 +433,15 @@ def mask_value_for_key(key: str, value: str) -> tuple[str, int]:
         if _secret_skip(value):
             return value, 0
         scheme, _, rest = value.partition(" ")
-        if rest and not rest.startswith("[REDACTED"):
+        if rest and rest.strip() not in _REDACTED_COMPLETE:
             return f"{scheme} [REDACTED]_SECRET_FIELD", 1
         return (value, 0) if rest else ("[REDACTED]_SECRET_FIELD", 1)
     kind = classify_field(key)
     if kind is None:
         return value, 0
     if kind == "SECRET":
-        # Schema type shorthand ({"password": "string"}) is structure, not a value.
-        if _secret_skip(value) or value.strip().lower() in {"string", "number", "integer", "boolean", "object", "array"}:
+        # Schema type shorthand is structure only inside a schema definition.
+        if _secret_skip(value) or (schema and value.strip().lower() in _SCHEMA_TYPES):
             return value, 0
         return "[REDACTED]_SECRET_FIELD", 1
     if _looks_like_reference(value):
