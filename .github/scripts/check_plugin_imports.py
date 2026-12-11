@@ -170,7 +170,18 @@ def violations(root: Path | None = None) -> list[str]:
             continue
         plugin_dir = plugins / inside.parts[0]
         local = local_module_names(plugin_dir)
+        siblings = local - {plugin_dir.name}
         for module, line in imported_modules(path):
+            if module in siblings:
+                # The plugin is loaded as a package, so a bare sibling import only works
+                # if the loader happens to put the plugin directory on sys.path. The
+                # relative form always resolves.
+                out.append(
+                    f"{rel}:{line}: imports sibling module '{module}' by bare name. "
+                    f"Write `from . import {module}` or `from .{module} import ...` so it "
+                    f"resolves inside the {plugin_dir.name} package."
+                )
+                continue
             if module in stdlib or module in local or _declared(module, rel.as_posix(), allow):
                 continue
             out.append(

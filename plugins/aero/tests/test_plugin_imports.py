@@ -180,6 +180,18 @@ def test_type_checking_does_not_hide_a_runtime_import(tmp_path):
     assert "plugins/demo/__init__.py:2" in found[0]
 
 
+def test_bare_sibling_import_must_be_package_relative(tmp_path):
+    root = _tree(tmp_path, {
+        ".github/plugin-import-allowlist.txt": "",
+        "plugins/nebula/__init__.py": "import guard\n",
+        "plugins/nebula/guard.py": "",
+    })
+    found = guard.violations(root)
+    assert len(found) == 1
+    assert "plugins/nebula/__init__.py:1" in found[0]
+    assert "from . import guard" in found[0]
+
+
 def test_allowlist_scope_stops_at_a_directory_boundary(tmp_path):
     root = _tree(tmp_path, {
         ".github/plugin-import-allowlist.txt": "websockets plugins/aero/live\n",
