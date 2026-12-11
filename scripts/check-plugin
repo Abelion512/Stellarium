@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# One-command local check for a single plugin: byte-compile its Python and run
+# its tests. Usage: scripts/check-plugin <plugin-id>   (example: scripts/check-plugin aero)
+set -euo pipefail
+
+if [ "$#" -ne 1 ]; then
+  echo "usage: scripts/check-plugin <plugin-id>" >&2
+  exit 2
+fi
+
+plugin="$1"
+dir="plugins/$plugin"
+
+if [ ! -d "$dir" ]; then
+  echo "unknown plugin '$plugin' (expected $dir to exist)" >&2
+  exit 2
+fi
+
+cd "$(git rev-parse --show-toplevel)"
+
+python -m compileall -q "$dir"
+if [ -d "$dir/tests" ]; then
+  python -m pytest "$dir/tests" -q
+else
+  echo "check-plugin: $plugin has no tests/ directory; compile only"
+fi
+python .github/scripts/plugin_contract.py .
