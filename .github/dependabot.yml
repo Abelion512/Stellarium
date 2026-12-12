@@ -1,15 +1,13 @@
 version: 2
 updates:
-  # Every plugin folder (and tests/ inside it) with a requirements*.txt.
-  # The glob also covers plugins added later.
-  - package-ecosystem: pip
-    directories:
-      - "/**/*"
+  # Runtime test harness in plugins/aero/tests/runtime (package.json + lockfile).
+  - package-ecosystem: npm
+    directory: "/plugins/aero/tests/runtime"
     schedule:
       interval: weekly
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 2
     groups:
-      python-deps:
+      npm-deps:
         patterns: ["*"]
 
   # Keeps SHA-pinned actions in .github/workflows current.
