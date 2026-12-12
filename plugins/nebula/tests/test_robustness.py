@@ -50,9 +50,11 @@ def test_pii_middleware_walk_failure_never_returns_original_request(monkeypatch)
     assert 'SuperSecretValue99' not in json.dumps(result)
 
 
-def test_mask_value_for_key_ignores_non_string_values():
+def test_mask_value_for_key_handles_numeric_secret_values():
     from nebula._credentials import mask_value_for_key
-    assert mask_value_for_key('api_key', 12345) == (12345, 0)
+    assert mask_value_for_key('api_key', 12345) == ('[REDACTED]_SECRET_FIELD', 1)
+    assert mask_value_for_key('note', 12345) == (12345, 0)
+    assert mask_value_for_key('api_key', None) == (None, 0)
 
 
 def test_register_survives_and_logs_skill_registration_failure(caplog):
