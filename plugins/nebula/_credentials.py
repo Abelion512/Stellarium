@@ -56,18 +56,24 @@ DISCORD_TOKEN = re.compile(r"\b[MNO][A-Za-z0-9_\-]{23,25}\.[A-Za-z0-9_\-]{6}\.[A
 # Name is atomic (?>...): separator chars are disjoint from name chars and the
 # name can never bind to sep's "%3D" prefix, so shortening the name can never
 # enable a match — a failed position fails once, not once per name length.
-_NAME = r"(?>[A-Za-z](?:[A-Za-z0-9_.\-]|%(?:25)?(?:5[Ff]|2[DdEe])){1,63})"  # %5F / %2D / %2E: URL-encoded _ - .
-_VALUE = (r"(?:\"[^\"\n]{1,512}\"|'[^'\n]{1,512}'"  # quoted scalar: whole, spaces included
+# A label is one word, or up to three words joined by a single space ("API key");
+# a word may carry a slash ("api/key"). The classifier decides: a spaced or slashed
+# name is a field only when every word is known vocabulary, so a sentence such as
+# "the secret" can never become a label.
+_WORD = r"[A-Za-z](?:[A-Za-z0-9_.\-/]|%(?:25)?(?:5[Ff]|2[DdEe])){1,63}"  # %5F / %2D / %2E: URL-encoded _ - .
+_NAME = rf"(?>{_WORD}(?:[ \t]+{_WORD}){{0,2}})"
+_VALUE = (r"(?:\"[^\"\n]*\"|'[^'\n]*'"  # quoted scalar: whole, spaces and length included
           r"|\$\{[^}]*\}[^\s\"',;&<>{}\[\]()]*"  # env ref (complete ones skip in _mask_scalar)
+          r"|<[^<>\n]*>|\[[^\[\]\n]*\]"  # <secret> / [secret]; placeholders stay via _looks_like_reference
           r"|[^\s\"',;&<>{}\[\]()/$=][^\s\"',;&<>{}\[\]()]*)")
 _ASSIGN = re.compile(
     rf"(?P<name>{_NAME})"
-    r"(?P<sep>[\"']?\??[ \t]*(?:[:=]|%3[DdAa])[ \t]*)"
+    r"(?P<sep>[\"']?[*`]{0,3}\??[ \t]*(?:[:=]|%3[DdAa]|[：＝])[ \t]*)"  # *` : markdown emphasis (up to ***); ：＝ IME
     rf"(?P<value>{_VALUE})"
 )
 # Line-start "NAME: several words" / "NAME=several words" (.env, YAML, prose notes): whole rest of the line.
 _LINE = re.compile(
-    rf"(?m)^(?P<name>[ \t]*(?:export[ \t]+|-[ \t]+)?(?P<n>{_NAME})[ \t]*[:=][ \t]*)(?P<value>[^\n\"']{{1,200}})$"
+    rf"(?m)^(?P<name>[ \t]*(?:export[ \t]+|-[ \t]+)?(?P<n>{_NAME})[ \t]*[:=：＝][ \t]*)(?P<value>[^\n\"']{{1,200}})$"
 )
 # CLI flags: --password hunter2, --api-key=abc, --password "my pass phrase".
 _FLAG = re.compile(
@@ -76,18 +82,46 @@ _FLAG = re.compile(
     r"|[^\s\"',;&<>{}\[\]()-][^\s\"',;&<>{}\[\]()]*)"
 )
 
+# Whole header/command forms the field matcher cannot see: a cookie header value,
+# curl basic auth, and "Your API key is <value>" written as a sentence.
+_COOKIE_HEADER = re.compile(r"(?im)^(?P<head>(?:Cookie|Set-Cookie)[ \t]*:[ \t]*)(?P<value>[^\r\n]+)")
+# curl basic auth: scanned per line in one pass. The old single regex retried a lazy
+# "[^\n]*?" scan from every "curl" word, so a long line of curl words with no -u cost
+# quadratic time in user-controlled text.
+_CURL_FLAG = re.compile(r"[ \t]-u[ \t]+", re.IGNORECASE)  # curl also takes -U (proxy-user)
+# An authorization value is a credential even without a scheme; the scheme stays so the
+# header still reads as auth. A documentation placeholder is left alone.
+_AUTH_HEADER = re.compile(
+    r"(?im)^(?P<head>(?:proxy-)?authorization[ \t]*:[ \t]*)(?P<scheme>[A-Za-z]+[ \t]+)?(?P<value>[^\r\n]+)")
+# Only these read as a scheme; any other first word is part of the credential, so a
+# scheme-less "Authorization: opaque <token>" cannot keep its first word visible.
+_AUTH_SCHEMES = frozenset({
+    "basic", "bearer", "digest", "hoba", "mutual", "negotiate", "ntlm", "oauth",
+    "scram-sha-1", "scram-sha-256", "vapid", "aws4-hmac-sha256", "apikey", "sso-key",
+    "token", "bot", "jwt", "saml",
+})
+_NAME_PLAIN = rf"{_WORD}(?:[ \t]+{_WORD}){{0,2}}"  # same shape, backtracking allowed: "API key" before "is"
+SENTENCE_ASSIGN = re.compile(
+    rf"(?P<name>{_NAME_PLAIN})(?P<sep>[ \t]+is[ \t]+)(?P<value>{_VALUE})",
+    re.IGNORECASE,
+)
+# Same shape as SENTENCE_ASSIGN's separator, so the prefilter never drops a form the
+# matcher accepts ("IS", tab-separated).
+_SENTENCE_HINT = re.compile(r"[ \t]is[ \t]", re.IGNORECASE)
+
 _SPLIT = re.compile(r"[_.\-]+")
 
 # Segments that mean "secret value" on their own (after lowercasing).
 _SECRET_SEG = re.compile(
     r"^(?:\w*(?:pass|passw|passwd|password|passwords|pwd|passphrase)|\w*token|\w*secrets?|"
-    r"credential|credentials|apikey|accesskey|privatekey|secretkey|authkey|bearer)$"
+    r"credential|credentials|apikey|accesskey|privatekey|secretkey|authkey|bearer|"
+    r"\w*sessionid|\w*signature)$"
 )
 _NOT_SECRET = {"bypass", "compass", "surpass", "trespass", "overpass", "underpass", "tokenizer",
                "tokenize", "secretary", "mypass"}
 # "key" alone is too common (dict keys), so it needs one of these before it.
 _KEY_PREFIX = {"api", "secret", "private", "access", "service", "role", "auth", "encryption", "signing",
-               "license", "master", "ssh", "webhook"}
+               "license", "master", "ssh", "webhook", "session"}
 # Identifier-like fields the user asked to mask too (not secrets by themselves).
 _ID_PAIRS = {("client", "id"), ("app", "id"), ("public", "key"), ("account", "sid")}
 # Plural/measure forms that are counters or limits, not credentials.
@@ -99,7 +133,7 @@ _COUNTER_PREV = {"max", "min", "num", "total", "input", "output", "completion", 
 _NOT_VALUE_LAST = {"path", "file", "filename", "dir", "folder", "name", "label", "type", "env", "var",
                    "header", "prefix", "location", "policy", "mode", "format", "kind",
                    "length", "len", "count", "limit", "usage", "ttl", "expires", "expiry", "required",
-                   "enabled", "hint", "manager", "field", "page", "wiki", "docs", "doc"}
+                   "enabled", "hint", "manager", "page", "wiki", "docs", "doc"}
 _NOT_VALUE_ANY = {"count", "limit", "usage", "ttl", "expires", "expiry", "path", "file"}
 
 # Words that may follow the secret segment and still name the secret itself (secret_key, token_value, ...).
@@ -122,6 +156,7 @@ _PLACEHOLDER_START = ("[REDACTED", "${", "$(", "{{", "%(", "***", "xxx", "your_"
 # with '<' (no closing '>', digits/spaces inside, trailing characters) is not
 # a placeholder and must be masked.
 _ANGLE_PLACEHOLDER = re.compile(r"<(?:your[-_][^<>\s]+|\.\.\.|[A-Za-z]+(?:[-_][A-Za-z]+)*)>")
+_BRACKET_PLACEHOLDER = re.compile(r"\[(?:[A-Z][A-Z0-9_\-]{2,}|\.\.\.)\]")
 
 
 # Case is not a reliable word boundary: paSsWOrD and CoMPASs must not
@@ -131,7 +166,8 @@ _FIELD_WORDS = frozenset(
     | _NOT_SECRET | {"client", "app", "public", "account", "id", "sid", "email", "per",
                      "pass", "passw", "passwd", "password", "passwords", "pwd",
                      "passphrase", "token", "tokens", "secret", "secrets",
-                     "credential", "credentials", "bearer"}
+                     "credential", "credentials", "bearer", "session", "sessionid",
+                     "signature"}
 )
 _FIELD_WORD_ORDER = tuple(sorted(_FIELD_WORDS - {"filename"},
                                  key=lambda word: (word in {"tokens", "secrets", "passwords"}, -len(word), word)))
@@ -188,6 +224,13 @@ def _segments(name: str) -> list[str]:
 
 def classify_field(name: str) -> str | None:
     """Return "SECRET", "IDENTIFIER" or None for a field/variable name."""
+    # A name written as prose ("API key", "api/key") is a field only when every
+    # word is known vocabulary. Otherwise it is a sentence or a path segment and
+    # whatever follows it is ordinary text, not a credential value.
+    if " " in name or "\t" in name or "/" in name:
+        words = [word for word in re.split(r"[ \t/]+", name) if word]
+        if not words or not all(word.lower() in _FIELD_WORDS for word in words):
+            return None
     # Case-insensitive delimited vocabulary before semantic segmentation.
     literal = [p.lower() for p in _SPLIT.split(name) if p]
     if literal and literal[-1] not in _NOT_VALUE_LAST and not _NOT_VALUE_ANY.intersection(literal):
@@ -230,7 +273,34 @@ def _looks_like_reference(value: str) -> bool:
     if low in _TYPE_WORDS or low.startswith(_PLACEHOLDER_START) or bool(_PATH_VALUE.match(value)) or _plain_url(value):
         return True
     stripped = value.strip()
-    return stripped.startswith("<") and bool(_ANGLE_PLACEHOLDER.fullmatch(stripped))
+    if stripped.startswith("<") and _ANGLE_PLACEHOLDER.fullmatch(stripped):
+        return True
+    # "[YOUR_API_KEY]" is documentation; a mixed-case bracket value is still a credential.
+    return bool(_BRACKET_PLACEHOLDER.fullmatch(stripped))
+
+
+# A sentence value that is a plain English word is prose, not a credential: the label
+# alone must not make "the password is wrong" a secret. Case is not what makes a value
+# secret, so a lowercase-only value is masked unless it is one of these words.
+_PROSE_VALUES = frozenset("""
+invalid valid wrong correct incorrect expired rotating rotated required optional mandatory
+missing hidden unknown secret private public empty blank enabled disabled changed updated
+stored kept shared leaked exposed safe unsafe secure insecure strong weak sensitive
+case-sensitive different same still only already never always deprecated unsupported
+configured defined documented listed provided generated created deleted removed present
+absent available unavailable supported needed used unused given taken broken fixed working
+failing that this there here what when where which who why how
+""".split())
+
+
+def _secret_shaped(value: str) -> bool:
+    """A value that reads as a secret, not as an English word: "hunter2" yes, "invalid" no."""
+    core = value.strip("\"'")
+    if len(core) < 6:
+        return False
+    if any(char.isdigit() or char.isupper() for char in core):
+        return True
+    return core.lower() not in _PROSE_VALUES
 
 
 _REDACTED_COMPLETE = frozenset({
@@ -256,7 +326,8 @@ def _secret_skip(value: str) -> bool:
     """Only COMPLETE placeholders/env refs/tokens skip a SECRET-labeled value."""
     stripped = value.strip()
     return (not stripped or stripped in _REDACTED_COMPLETE or bool(_ENV_REF.fullmatch(stripped))
-            or bool(_HG_TOKEN.fullmatch(stripped)) or bool(_ANGLE_PLACEHOLDER.fullmatch(stripped)))
+            or bool(_HG_TOKEN.fullmatch(stripped)) or bool(_ANGLE_PLACEHOLDER.fullmatch(stripped))
+            or bool(_BRACKET_PLACEHOLDER.fullmatch(stripped)))
 
 
 def _label(kind: str) -> str:
@@ -300,8 +371,11 @@ def _looks_like_code(m: re.Match) -> bool:
         return True
     if "=" in m.group("sep") and m.group("sep")[:1] == " " and _IDENT.match(value) and not any(c.isdigit() for c in value):
         return True  # ``api_key = label``: spaced assignment of a plain word is code
-    if ":" in m.group("sep") and nxt[:1] == " " and nxt[1:2].isalpha():  # prose / annotation: "token: foo bar"
-        return True
+    if ":" in m.group("sep") and nxt[:1] == " " and nxt[1:2].isalpha():
+        # Prose after the value is an annotation ("token: foo bar"), but a
+        # secret-shaped value followed by prose is still a credential
+        # ("API key: Zx9fake1234abcd5678 for testing"): mask the value token.
+        return not _secret_shaped(value)
     return False
 
 
@@ -328,6 +402,8 @@ def _structural_code(m: re.Match) -> bool:
         return True
     if _DOTTED.match(value) and value.startswith(("self.", "cls.")):
         return True
+    if ":" in sep and nxt[:1] == " " and nxt[1:2].isalpha() and not _secret_shaped(value):
+        return True  # prose after a plain-word value ("the secret: we met at noon")
     if value.lower() in _CODE_WORDS:
         following = m.string[m.end():].lstrip()
         if (following and following[:1] in ("|", "=")) or nxt[:1] in (",", ")"):
@@ -343,6 +419,96 @@ def _sub_assign(m: re.Match) -> str:
         return m.group(0)
     new = _mask_scalar(m.group("name"), m.group("value"))
     return m.group(0) if new is None else f"{m.group('name')}{m.group('sep')}{new}"
+
+
+def _sub_cookie(m: re.Match) -> str:
+    value = m.group("value").strip()
+    if not value or _secret_skip(value):
+        return m.group(0)  # a bare value is a credential too, not only a name=value pair
+    return f"{m.group('head')}[REDACTED]_SECRET_FIELD"
+
+
+def _mask_curl_user(text: str) -> tuple[str, int]:
+    """Mask the credential after ``curl -u`` on each line, left to right, in one pass.
+
+    Returns (text, changes). A shell-quoted argument carries the same credential as an
+    unquoted one, and a line whose first ``curl`` has no ``-u`` after it is finished
+    immediately, so the scan stays linear.
+    """
+    low_text = text.lower()
+    if "-u" not in low_text or "curl" not in low_text:
+        return text, 0
+    out: list[str] = []
+    changes = 0
+    for line in text.splitlines(keepends=True):
+        low = line.lower()
+        pos = last = 0
+        while True:
+            start = low.find("curl", pos)
+            if start < 0:
+                break
+            if start and (low[start - 1].isalnum() or low[start - 1] == "_"):
+                pos = start + 4  # "curly", not the command
+                continue
+            flag = _CURL_FLAG.search(line, start + 4)
+            if flag is None:
+                break  # no -u to the right of this curl, so none to the right of a later one
+            vstart = flag.end()
+            if vstart >= len(line):
+                break
+            quote = line[vstart]
+            if quote in "\"'":
+                close = line.find(quote, vstart + 1)
+                vend = len(line.rstrip("\r\n")) if close < 0 else close + 1
+            else:
+                vend = vstart
+                while vend < len(line) and not line[vend].isspace() and line[vend] not in "\"'":
+                    vend += 1
+            if vend <= vstart:
+                pos = vstart + 1
+                continue
+            out.append(line[last:vstart])
+            out.append("[REDACTED]_SECRET_FIELD")
+            changes += 1
+            last = pos = vend
+        out.append(line[last:])
+    return "".join(out), changes
+
+
+def _sub_auth(m: re.Match) -> str:
+    value = m.group("value").strip()
+    if not value or _secret_skip(value):
+        return m.group(0)
+    scheme = (m.group("scheme") or "").strip()
+    keep = m.group("scheme") if scheme.lower() in _AUTH_SCHEMES else ""
+    return f"{m.group('head')}{keep}[REDACTED]_SECRET_FIELD"
+
+
+def _scan_sentence(text: str) -> tuple[str, int]:
+    """Mask "Your API key is <value>". A rejected name restarts one character in, so the
+    label inside "Your API key" is still reached."""
+    out: list[str] = []
+    pos = last = changes = 0
+    while True:
+        m = SENTENCE_ASSIGN.search(text, pos)
+        if m is None:
+            break
+        name = m.group("name")
+        new = None
+        if classify_field(unquote(unquote(name))) == "SECRET" and _secret_shaped(m.group("value")) \
+                and not m.group("value").strip().lower().startswith(("your_", "your-")):
+            new = _mask_scalar(name, m.group("value"))
+        if new is None:
+            # A value that cannot be a secret cannot hide a label either: skip it
+            # instead of rescanning from the next character (keeps prose linear).
+            pos = m.start("name") + 1 if _secret_shaped(m.group("value")) else m.end("value")
+            continue
+        out.append(text[last:m.start()])
+        out.append(f"{name}{m.group('sep')}{new}")
+        changes += 1
+        pos = last = m.end()
+    out.append(text[last:])
+    return "".join(out), changes
 
 
 def _sub_line(m: re.Match) -> str:
@@ -371,7 +537,11 @@ def _scan_assign(text: str) -> tuple[str, int]:
             break
         new = _sub_assign(m)
         if new == m.group(0):
-            pos = max(m.start("value"), m.start() + 1)
+            # A rejected multi-word name must not swallow a label inside it:
+            # "the api key: x" still reaches "api key: x".
+            name = m.group("name")
+            inside = " " in name or "\t" in name or "/" in name
+            pos = max(m.start("name") + 1 if inside else m.start("value"), m.start() + 1)
             continue
         out.append(text[last:m.start()])
         out.append(new)
@@ -404,10 +574,22 @@ def mask_credentials(text: str) -> tuple[str, int]:
     if "-----BEGIN" in text:
         text, n = _PEM.subn("[REDACTED]_PRIVATE_KEY", text)
         changes += n
-    if ":" in text or "=" in text or "%3" in text:
+    if "cookie" in text.lower():
+        text, n = _replace_changed(_COOKIE_HEADER, _sub_cookie, text)
+        changes += n
+    if "authorization" in text.lower():
+        text, n = _replace_changed(_AUTH_HEADER, _sub_auth, text)
+        changes += n
+    if "curl" in text.lower():
+        text, n = _mask_curl_user(text)
+        changes += n
+    if ":" in text or "=" in text or "%3" in text or "：" in text or "＝" in text:
         text, n = _replace_changed(_LINE, _sub_line, text)
         changes += n
         text, n = _scan_assign(text)
+        changes += n
+    if _SENTENCE_HINT.search(text):
+        text, n = _scan_sentence(text)
         changes += n
     if "--" in text:
         text, n = _replace_changed(_FLAG, _sub_flag, text)
@@ -434,7 +616,8 @@ def mask_value_for_key(key: str, value, schema: bool = False) -> tuple[str, int]
             return value, 0
         scheme, _, rest = value.partition(" ")
         if rest and rest.strip() not in _REDACTED_COMPLETE:
-            return f"{scheme} [REDACTED]_SECRET_FIELD", 1
+            keep = f"{scheme} " if scheme.lower() in _AUTH_SCHEMES else ""
+            return f"{keep}[REDACTED]_SECRET_FIELD", 1
         return (value, 0) if rest else ("[REDACTED]_SECRET_FIELD", 1)
     kind = classify_field(key)
     if kind is None:
