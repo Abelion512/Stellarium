@@ -30,6 +30,10 @@ AUTH_KEYS = frozenset({'authorization', 'proxy-authorization'})
 MARKER = '[GUARD_WITHHELD]'
 JWT_MATERIAL = re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)?')
 COOKIE_HEADER = re.compile(r'(?im)^(?:Cookie|Set-Cookie)\s*:\s*[^\r\n]*[^\s=;]+=[^\s;]+')
+HEAD = re.compile(
+    r'(?P<name>[A-Za-z][A-Za-z0-9_.%\-/]{1,100}(?:[ \t]+[A-Za-z][A-Za-z0-9_.%\-/]{1,100}){0,2})'
+    r'(?P<sep>["\']?[*`]{0,3}\??[ \t]*(?:[:=]|%3[DdAa]|\t|：|＝)[ \t]*)'
+)
 SESSION_ASSIGN = re.compile(r'(?i)\b(?:JSESSIONID|sessionid)\s*=\s*[^\s]+')
 # Zero-width and bidirectional formatting characters can make a sensitive field
 # visually match while evading an ASCII classifier. If one occurs inside a
@@ -141,8 +145,17 @@ class Guard:
                 add(a,b,"SECRET")
         # Match only field heads first. Greedy value matching on rejected URL
         # heads used to rescan the whole suffix once per `http:` (quadratic).
-        heads=list(re.finditer(r'(?P<name>[A-Za-z][A-Za-z0-9_.%\-]{1,100})(?P<sep>["\']?\??[ \t]*(?:[:=]|%3[DdAa]|\t)[ \t]*)',text))
-        if len(heads)>512:return [(0,len(text),'SECRET')]
+        # A head name may be a prose label ("API key") or carry a slash
+        # ("api/key"); a rejected multi-word name restarts one character in so a
+        # label inside it ("the api key: ...") is still reached.
+        heads=[]
+        pos=0
+        while (head:=HEAD.search(text,pos)) is not None:
+            heads.append(head)
+            name=head['name']
+            inside=' ' in name or '\t' in name or '/' in name
+            pos=head.start('name')+1 if inside else head.end()
+            if len(heads)>512:return [(0,len(text),'SECRET')]
         for m in heads:
             name=unquote(unquote(m['name'])); kind=cred.classify_field(name)
             auth=name.lower() in AUTH_KEYS
@@ -183,6 +196,20 @@ class Guard:
             elif not auth and cred._looks_like_reference(v):continue
             if kind=='PII' and name.lower()=='email' and not EMAIL.fullmatch(text[a:b]):kind='SECRET'
             add(a,b,kind)
+        # "Your API key is <value>" written as a sentence: the label is a field name,
+        # and the value must read as a secret so "the token is invalid" stays prose.
+        pos=0
+        while (sentence:=cred.SENTENCE_ASSIGN.search(text,pos)) is not None:
+            name=unquote(unquote(sentence['name']))
+            if (cred.classify_field(name)=='SECRET' and cred._secret_shaped(sentence['value'])
+                    and not cred._secret_skip(sentence['value'])
+                    and not sentence['value'].strip().lower().startswith(('your_','your-'))):
+                a,b=sentence.span('value');v=sentence['value']
+                if v[:1] in ('"',"'"):a+=1;b-=1
+                add(a,b,'SECRET')
+                pos=sentence.end()
+            else:
+                pos=sentence.start('name')+1
         for m in re.finditer(r'(?i)(?:\bcurl\s+[^\n]*?-u\s+|\bmysql\s+[^\n]*?-p)([^\s]+)',text):add(*m.span(1),'SECRET')
         for m in re.finditer(r'(?i)\b(?:authorization\s*:\s*)?(?:bearer|basic)\s+([^\s\"\']+)',text): add(*m.span(1),'SECRET')
         for m in COOKIE_HEADER.finditer(text):add(*m.span(),'SECRET')
