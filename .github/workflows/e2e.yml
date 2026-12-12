@@ -48,6 +48,8 @@ jobs:
           relevant=1
           if [ -n "$base" ] && ! echo "$base" | grep -qE '^0+$' && git cat-file -e "$base^{commit}" 2>/dev/null; then
             relevant=0
+            # --name-only lists only rename destinations; append rename sources
+            # so code renamed to a docs path still counts as relevant.
             while IFS= read -r f; do
               [ -z "$f" ] && continue
               case "$f" in
@@ -55,7 +57,7 @@ jobs:
               esac
               relevant=1
               break
-            done <<< "$(git diff --name-only "$base" HEAD)"
+            done <<< "$(git diff --name-only "$base" HEAD; git diff --name-status --find-renames "$base" HEAD | awk 'BEGIN{FS="\t"} $1 ~ /^R/ {print $2}')"
           fi
           echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
 
