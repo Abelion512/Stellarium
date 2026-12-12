@@ -34,7 +34,7 @@ HEAD = re.compile(
     r'(?P<name>[A-Za-z][A-Za-z0-9_.%\-/]{1,100}(?:[ \t]+[A-Za-z][A-Za-z0-9_.%\-/]{1,100}){0,2})'
     r'(?P<sep>["\']?[*`]{0,3}\??[ \t]*(?:[:=]|%3[DdAa]|\t|：|＝)[ \t]*)'
 )
-SESSION_ASSIGN = re.compile(r'(?im)^\s*(?:JSESSIONID|sessionid)\s*=\s*[^\s]+\s*$')
+SESSION_ASSIGN = re.compile(r'(?i)\b(?:JSESSIONID|sessionid)\s*=\s*[^\s]+')
 # Zero-width and bidirectional formatting characters can make a sensitive field
 # visually match while evading an ASCII classifier. If one occurs inside a
 # sensitive assignment/name, fail closed rather than attempt index-unsafe repair.
@@ -116,6 +116,14 @@ class Guard:
         s.entries[token]=Entry(value,kind);s.reverse[key]=token;s.size+=size
         return token
 
+    @staticmethod
+    def _snapshot_session(s):
+        return ({t:Entry(e.value,e.kind) for t,e in s.entries.items()},dict(s.reverse),s.size)
+
+    @staticmethod
+    def _restore_session(s,snap):
+        s.entries,s.reverse,s.size=snap
+
     def spans(self,text):
         if len(text)>131_072:return [(0,len(text),'SECRET')]
         spans=[]
@@ -170,14 +178,22 @@ class Guard:
                 b=end
                 # Reference exclusions apply only to an entire scalar, never
                 # a password prefix. Ambiguous punctuation stays hidden.
+                # SECRET-labeled heads bypass reference exclusions entirely:
+                # only env refs, angle placeholders and <HG: tokens skip.
                 scalar=v.split()[0] if v.split() else ''
-                if not auth and (scalar=='$' or scalar.startswith('${') or scalar.startswith('<your-')):continue
-                if not auth and (scalar=='token,' or scalar=='token)'):continue
-                if not auth and v.strip().lower() in cred._CODE_WORDS:continue
-                if not auth and cred._looks_like_reference(v.strip()) and '<HG:' not in v:continue
-                if not auth and (cred._DOTTED.fullmatch(v.strip()) or cred._SNAKE.fullmatch(v.strip())) and not any(c.isdigit() for c in v):continue
+                if kind=='SECRET':
+                    if cred._secret_skip(v):continue
+                elif not auth:
+                    if scalar=='$' or scalar.startswith('${') or scalar.startswith('<your-'):continue
+                    if scalar=='token,' or scalar=='token)':continue
+                    if v.strip().lower() in cred._CODE_WORDS:continue
+                    if cred._looks_like_reference(v.strip()) and '<HG:' not in v:continue
+                    if (cred._DOTTED.fullmatch(v.strip()) or cred._SNAKE.fullmatch(v.strip())) and not any(c.isdigit() for c in v):continue
                 if v.endswith('.') and LABEL.fullmatch(name):b-=1
-            if not v or (not auth and cred._looks_like_reference(v)):continue
+            if not v:continue
+            if kind=='SECRET':
+                if cred._secret_skip(v):continue
+            elif not auth and cred._looks_like_reference(v):continue
             if kind=='PII' and name.lower()=='email' and not EMAIL.fullmatch(text[a:b]):kind='SECRET'
             add(a,b,kind)
         # "Your API key is <value>" written as a sentence: the label is a field name,
@@ -186,7 +202,8 @@ class Guard:
         while (sentence:=cred.SENTENCE_ASSIGN.search(text,pos)) is not None:
             name=unquote(unquote(sentence['name']))
             if (cred.classify_field(name)=='SECRET' and cred._secret_shaped(sentence['value'])
-                    and not cred._looks_like_reference(sentence['value'])):
+                    and not cred._secret_skip(sentence['value'])
+                    and not sentence['value'].strip().lower().startswith(('your_','your-'))):
                 a,b=sentence.span('value');v=sentence['value']
                 if v[:1] in ('"',"'"):a+=1;b-=1
                 add(a,b,'SECRET')
@@ -283,7 +300,7 @@ class Guard:
         entries=list(s.entries.values())
         if len(entries)*len(text)>32_000_000:return MARKER
         for entry in entries:
-            if len(entry.value)<4:continue
+            if len(entry.value)<4 and entry.kind!='SECRET':continue
             start=0
             while entry.value and (i:=text.find(entry.value,start))>=0:
                 end=i+len(entry.value)
@@ -300,7 +317,7 @@ class Guard:
                     start=end
         return text
 
-    def walk(self,obj,s,key='',depth=0):
+    def walk(self,obj,s,key='',depth=0,path=()):
         if depth>64:return MARKER
         if isinstance(obj,str):
             self.remaining-=len(obj)
@@ -324,14 +341,20 @@ class Guard:
                 except (ValueError,TypeError,RecursionError):
                     parsed=None
                 if isinstance(parsed,(dict,list)):
-                    masked=self.walk(parsed,s,key,depth+1)
+                    masked=self.walk(parsed,s,key,depth+1,path)
                     if masked != parsed:return json.dumps(masked,ensure_ascii=False)
             if key=='arguments':
-                try:return json.dumps(self.walk(json.loads(obj),s,depth=depth+1),ensure_ascii=False)
+                try:return json.dumps(self.walk(json.loads(obj),s,depth=depth+1,path=path),ensure_ascii=False)
                 except (ValueError,TypeError):return self.text(obj,s)
             if (kind:=cred.classify_field(key)) or LABEL.fullmatch(key) or key.lower() in {'mongodb_uri','database_url','redis_url','connection_string'}:
                 if obj in s.entries:return obj
-                if obj and not cred._looks_like_reference(obj):return self.remember(s,obj,kind or ('SECRET' if key.lower() in {'mongodb_uri','database_url','redis_url','connection_string'} else 'PII'))
+                effective='SECRET' if key.lower() in {'mongodb_uri','database_url','redis_url','connection_string'} else kind or 'PII'
+                if effective=='SECRET':
+                    if obj and not cred._secret_skip(obj):
+                        # Schema type shorthand is structure only inside a schema definition.
+                        if cred._is_schema_path(path) and obj.strip().lower() in cred._SCHEMA_TYPES:return obj
+                        return self.remember(s,obj,'SECRET')
+                elif obj and not cred._looks_like_reference(obj):return self.remember(s,obj,effective)
             return self.text(obj,s)
         if isinstance(obj,dict):
             if any(not isinstance(k,str) or self.spans(k) or _invisible_sensitive_name(k) for k in obj):
@@ -339,18 +362,24 @@ class Guard:
             if obj.get('type') in {'image_url','input_image','image','audio','input_audio','file','input_file'}:
                 return {'type':'text','text':'[GUARD_WITHHELD_MEDIA: cover sensitive content locally]'}
             pair=obj.get('name')
-            return {k:self.walk(v,s,pair if k=='value' and isinstance(pair,str) and (cred.classify_field(pair) or pair.lower() in AUTH_KEYS) else key if k in VALUE_KEYS and cred.classify_field(key) else k,depth+1) for k,v in obj.items() if isinstance(k,str)}
-        if isinstance(obj,(list,tuple)):return [self.walk(v,s,key,depth+1) for v in obj]
-        if obj is None or isinstance(obj,(bool,int,float)):return obj
+            return {k:self.walk(v,s,pair if k=='value' and isinstance(pair,str) and (cred.classify_field(pair) or pair.lower() in AUTH_KEYS) else key if k in VALUE_KEYS and cred.classify_field(key) else k,depth+1,path+(k,)) for k,v in obj.items() if isinstance(k,str)}
+        if isinstance(obj,(list,tuple)):return [self.walk(v,s,key,depth+1,path+(i,)) for i,v in enumerate(obj)]
+        if isinstance(obj,(int,float)) and not isinstance(obj,bool):
+            if isinstance(key,str) and (key.lower() in AUTH_KEYS or cred.classify_field(key)=='SECRET' or key.lower() in {'mongodb_uri','database_url','redis_url','connection_string'}):
+                return self.remember(s,str(obj),'SECRET')
+            return obj
+        if obj is None or isinstance(obj,bool):return obj
         return MARKER  # SDK objects and bytes are never silently forwarded.
 
     def request(self,request,session_id='',**kwargs):
         with self.lock:
+            s=None;snap=None
             try:
-                s=self.session(session_id)
+                s=self.session(session_id);snap=self._snapshot_session(s)
                 self.remaining=262_144
                 return {'request':self.walk(request,s)}
             except Exception:
+                if s is not None and snap is not None:self._restore_session(s,snap)
                 # Do not raise into Hermes' skip-and-send-original request handler.
                 return {'request':self.withheld_request(request)}
 
@@ -361,6 +390,7 @@ class Guard:
 
     def required_policy(self,phase,**payload):
         if phase=='request':
+            session=None;snap=None
             try:
                 with self.lock:
                     request=payload['request']
@@ -378,16 +408,23 @@ class Guard:
                     if re.search(r'<HG:',raw,re.I):
                         tokens=TOKEN.findall(raw)
                         if re.search(r'<HG:',TOKEN.sub('',raw),re.I) or any(t not in session.entries for t in tokens):return {'allow':False,'reason':'unknown_placeholder'}
+                    snap=self._snapshot_session(session)
                     result=self.walk(request,session)
                     # Any unsupported field, malformed token, work cap, media or
                     # structure that needed withholding denies the entire request.
                     wire=json.dumps(result,ensure_ascii=False)
-                    if '[GUARD_WITHHELD_MEDIA:' in wire:return {'allow':False,'reason':'media'}
-                    if MARKER in wire:return {'allow':False,'reason':'capacity' if len(session.entries)>=self.limits[1] or session.size>=self.limits[2] else 'unsupported_content'}
-                    if self.controls_changed(request,result):return {'allow':False}
+                    if '[GUARD_WITHHELD_MEDIA:' in wire:self._restore_session(session,snap);return {'allow':False,'reason':'media'}
+                    if MARKER in wire:
+                        reason='capacity' if len(session.entries)>=self.limits[1] or session.size>=self.limits[2] else 'unsupported_content'
+                        self._restore_session(session,snap);return {'allow':False,'reason':reason}
+                    if self.controls_changed(request,result):self._restore_session(session,snap);return {'allow':False}
                     return {'allow':True,'request':result}
-            except (TypeError,ValueError):return {'allow':False,'reason':'unsupported_content'}
-            except Exception:return {'allow':False,'reason':'internal'}
+            except (TypeError,ValueError):
+                if session is not None and snap is not None:self._restore_session(session,snap)
+                return {'allow':False,'reason':'unsupported_content'}
+            except Exception:
+                if session is not None and snap is not None:self._restore_session(session,snap)
+                return {'allow':False,'reason':'internal'}
         if phase=='tool':
             try:
                 result=self.tool_request(payload['tool_name'],payload['args'],session_id=payload['session_id'])
@@ -407,7 +444,7 @@ class Guard:
     def session_material(value,key='',path=()):
         # Structural credentials, not generic process/session identifiers. No
         # entropy threshold: even a one-character real cookie is sensitive.
-        sensitive={'cookie','cookies','set-cookie','set_cookie','localstorage','sessionstorage','storage_state','document.cookie'}
+        sensitive={'cookie','cookies','set-cookie','set_cookie','localstorage','sessionstorage','storage_state','document.cookie','sessionid','jsessionid'}
         schema = len(path)>=3 and path[0]=='tools' and isinstance(path[1],int) and path[2] in {'function','input_schema','parameters','parametersJsonSchema','functionDeclarations'}
         if not schema and str(key).lower() in sensitive and value not in (None,'',[],{}):return True
         if isinstance(value,dict):
@@ -416,7 +453,7 @@ class Guard:
         if isinstance(value,str):
             if JWT_MATERIAL.search(value):return True
             if schema:return False  # descriptions and JSON Schema are documentation
-            if COOKIE_HEADER.search(value) or SESSION_ASSIGN.fullmatch(value):return True
+            if COOKIE_HEADER.search(value) or SESSION_ASSIGN.search(value):return True
             try:
                 nested=json.loads(value)
             except (ValueError,TypeError):return False

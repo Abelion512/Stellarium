@@ -19,7 +19,7 @@ import logging
 import re
 from typing import Any
 
-from ._credentials import classify_field, mask_credentials, mask_value_for_key
+from ._credentials import _is_schema_path, classify_field, mask_credentials, mask_value_for_key
 from ._patterns import PAREN_CRED_RE, PAREN_LABEL_RE
 
 logger = logging.getLogger(__name__)
@@ -180,7 +180,7 @@ def _mask_deep(value: Any, key: str):
         return _UNSUPPORTED, 1
 
 
-def _mask_obj(value: Any, key: str = "", depth: int = 0):
+def _mask_obj(value: Any, key: str = "", depth: int = 0, path: tuple = ()):
     """Copy-on-write walk: returns (value, masked_count); unchanged objects are returned as is."""
     if depth > _MAX_DEPTH and isinstance(value, (dict, list, tuple)):
         return _mask_deep(value, key)
@@ -194,7 +194,7 @@ def _mask_obj(value: Any, key: str = "", depth: int = 0):
             if res is not None:
                 return res
         if key:
-            new, count = mask_value_for_key(key, value)
+            new, count = mask_value_for_key(key, value, schema=_is_schema_path(path))
             if count:
                 return new, count
         try:
@@ -211,7 +211,7 @@ def _mask_obj(value: Any, key: str = "", depth: int = 0):
             if not isinstance(k, str):
                 # JSON serialises integer keys as strings, so values under them
                 # reach the provider. Scan the value instead of skipping the entry.
-                new, count = _mask_obj(v, "", depth + 1)
+                new, count = _mask_obj(v, "", depth + 1, path + (k,))
                 if count:
                     if out is None:
                         out = dict(value)
@@ -219,11 +219,11 @@ def _mask_obj(value: Any, key: str = "", depth: int = 0):
                     total += count
                 continue
             # {"name": "HF_TOKEN", "value": "..."} style entries: classify by the name.
-            if pair is not None and k == "value" and isinstance(v, str) and classify_field(pair):
-                new, count = mask_value_for_key(pair, v)
+            if pair is not None and k == "value" and (isinstance(v, str) or (isinstance(v, (int, float)) and not isinstance(v, bool))) and classify_field(pair):
+                new, count = mask_value_for_key(pair, v, schema=_is_schema_path(path + (k,)))
             else:
                 # {"api_key": {"default": "..."}}: the value inherits the credential field name.
-                new, count = _mask_obj(v, key if k in _VALUE_KEYS and key and classify_field(key) else k, depth + 1)
+                new, count = _mask_obj(v, key if k in _VALUE_KEYS and key and classify_field(key) else k, depth + 1, path + (k,))
             if count:
                 if out is None:
                     out = dict(value)
@@ -234,7 +234,7 @@ def _mask_obj(value: Any, key: str = "", depth: int = 0):
         out = None
         total = 0
         for i, v in enumerate(value):
-            new, count = _mask_obj(v, key, depth + 1)
+            new, count = _mask_obj(v, key, depth + 1, path + (i,))
             if count:
                 if out is None:
                     out = list(value)
@@ -243,6 +243,8 @@ def _mask_obj(value: Any, key: str = "", depth: int = 0):
         if out is None:
             return value, 0
         return (tuple(out) if isinstance(value, tuple) else out), total
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return mask_value_for_key(key, value, schema=_is_schema_path(path))
     return value, 0
 
 
@@ -254,7 +256,7 @@ def pii_middleware(
     """LLM request middleware: mask PII and credentials in the outgoing request.
 
     Walks the WHOLE request (messages, tool-call arguments, system/instructions/input and
-    other provider-specific fields), not just ``messages[].content``. Tool schemas are walked too (descriptions, defaults, examples) but only string values change. Ids,
+    other provider-specific fields), not just ``messages[].content``. Tool schemas are walked too (descriptions, defaults, examples); string values and numeric SECRET-labeled values change. Ids,
     roles, model names and opaque base64 payloads are left alone. Copy-on-write: the caller's
     request is never mutated.
 
