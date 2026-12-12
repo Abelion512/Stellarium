@@ -328,3 +328,61 @@ def test_quoted_angle_secret_is_not_skipped_by_guard():
         session_id="angle-placeholder",
     )["request"]["m"]
     assert "Zx9fake1234abcd5678" not in out
+
+
+def test_space_separated_label_is_withheld():
+    # "API key: ..." in prose is the most common way a credential is pasted;
+    # the head matcher must read the two-word name, not just the last word.
+    for text in ("api key: Zx9fake1234abcd5678", "API KEY = Zx9fake1234abcd5678",
+                 "secret key: Zx9fake1234abcd5678", "access token: Zx9fake1234abcd5678",
+                 "api/key=Zx9fake1234abcd5678"):
+        g = Guard()
+        out = g.text(text, g.session("spaced-label"))
+        assert "Zx9fake1234abcd5678" not in out, text
+
+
+def test_space_separated_label_keeps_ordinary_prose():
+    # A two-word label may not turn a sentence into a credential field.
+    g = Guard()
+    for text in ("select key: value pairs from the table", "the note: we met at noon",
+                 "api key is rotated monthly"):
+        assert g.text(text, g.session("spaced-prose")) == text, text
+
+
+def test_fullwidth_separator_label_is_withheld():
+    # IME punctuation: the head matcher must read ： and ＝ as separators.
+    for text in ("api_key：Zx9fake1234abcd5678", "api_key＝Zx9fake1234abcd5678",
+                 "password：Zx9fake1234abcd5678"):
+        g = Guard()
+        out = g.text(text, g.session("fullwidth"))
+        assert "Zx9fake1234abcd5678" not in out, text
+
+
+def test_signature_header_is_withheld():
+    g = Guard()
+    for text in ("X-Goog-Signature: Zx9fake1234abcd5678", "signature: Zx9fake1234abcd5678"):
+        out = g.text(text, g.session("signature"))
+        assert "Zx9fake1234abcd5678" not in out, text
+
+
+def test_sentence_form_label_is_withheld():
+    # A key pasted inside a sentence is still a key.
+    for text in ("Your API key is Zx9fake1234abcd5678", "the password is Zx9fake1234abcd5678",
+                 "my access token is Zx9fake1234abcd5678"):
+        g = Guard()
+        assert "Zx9fake1234abcd5678" not in g.text(text, g.session("sentence")), text
+    # Prose that only names a credential stays intact.
+    g = Guard()
+    for text in ("the token is invalid", "the password is wrong", "the api key is rotated monthly"):
+        assert g.text(text, g.session("sentence-prose")) == text, text
+
+
+def test_guard_masks_three_asterisk_label():
+    for text in (f'***api_key***: Zx9fake1234abcd5678', '***password***=hunter2x'):
+        assert Guard().request({'m':text},session_id='a')['request']['m']!=text
+
+
+def test_guard_keeps_documented_sentence_placeholder():
+    for text in ('Your API key is YOUR_API_KEY','Your password is <your-password>',
+                 'the api key is ${API_KEY}'):
+        assert Guard().request({'m':text},session_id='a')['request']['m']==text
