@@ -58,6 +58,9 @@ EXPECTED_SOURCES = {
     "Analyze (actions)": ("workflow", (".github/workflows/codeql.yml",)),
     "Analyze (python)": ("workflow", (".github/workflows/codeql.yml",)),
     "e2e-detect": ("workflow", (".github/workflows/e2e.yml",)),
+    # aero-runtime.yml runs on every pull request (no paths filter), so it is
+    # always expected, unlike the matrix jobs below.
+    "aero-runtime": ("workflow", (".github/workflows/aero-runtime.yml",)),
     "label": ("workflow", (".github/workflows/labeler.yml",)),
     "build (3.11)": ("workflow", (".github/workflows/pylint.yml", ".github/workflows/python-package.yml")),
     "build (3.14)": ("workflow", (".github/workflows/pylint.yml", ".github/workflows/python-package.yml")),
@@ -67,6 +70,32 @@ EXPECTED_SOURCES = {
 }
 # Backwards-compatible alias for earlier review/test naming.
 EXPECTED_CHECKS = tuple(EXPECTED_SOURCES.keys())
+# Matrix jobs report one check per entry, named "<job> (<value>)", so they
+# cannot be exact EXPECTED_SOURCES entries. Require at least one trusted
+# check per prefix on non-docs changes instead (see evaluate).
+DYNAMIC_SOURCES = {
+    "plugin (plugins/": (CI,),
+    "Real Hermes E2E (": (".github/workflows/e2e.yml",),
+}
+# Mirrors the docs/Markdown/image case pattern that sets `relevant=0` in the
+# ci.yml detect job and the e2e.yml e2e-detect job.
+DOCS_ONLY_SUFFIXES = (".md", ".mdx", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp")
+
+
+def is_docs_only_change(path: str) -> bool:
+    return path.startswith("docs/") or path.endswith(DOCS_ONLY_SUFFIXES)
+
+
+def expected_source(name: str) -> tuple[str, object] | None:
+    source = EXPECTED_SOURCES.get(name)
+    if source is not None:
+        return source
+    for prefix, paths in DYNAMIC_SOURCES.items():
+        if name.startswith(prefix):
+            return ("workflow", paths)
+    return None
+
+
 THREADS_QUERY = """
 query($owner:String!,$name:String!,$number:Int!,$after:String){
   repository(owner:$owner,name:$name){pullRequest(number:$number){
@@ -157,20 +186,34 @@ def load_pr(number: int) -> dict:
     return pr
 
 
-def load_changed_files(number: int) -> set[str]:
-    """Paths a PR changes, so a rewritten trusted workflow cannot self-approve."""
+def load_changed_files(number: int) -> tuple[set[str], set[str]]:
+    """(every touched path, effective classification paths) a PR changes.
+
+    The full set (old + new names) feeds trust/tamper checks so a rewritten
+    or renamed trusted workflow cannot self-approve. The second set feeds
+    docs-only classification with one effective path per file: the filename,
+    unless a previous_filename exists and is non-docs, in which case the
+    previous name (renaming code to a docs path stays relevant).
+    """
     files = api_pages(repo_path("/pulls/" + str(number) + "/files"), "files")
     if len(files) >= FILES_API_LIMIT:
         # GitHub stops listing at this many files, so a workflow edit could hide
         # past the cut. Fail closed instead of trusting a partial list.
         raise GateError("PR changes " + str(FILES_API_LIMIT) + " or more files; the file list may be incomplete")
     paths: set[str] = set()
+    destinations: set[str] = set()
     for item in files:
+        # A rename lists the new path only, so keep the old one too.
+        previous = item.get("previous_filename")
+        if isinstance(item.get("filename"), str):
+            if isinstance(previous, str) and not is_docs_only_change(previous):
+                destinations.add(previous)
+            else:
+                destinations.add(item["filename"])
         for key in ("filename", "previous_filename"):
-            # A rename lists the new path only, so keep the old one too.
             if isinstance(item.get(key), str):
                 paths.add(item[key])
-    return paths
+    return paths, destinations
 
 
 def load_checks(head_sha: str) -> list[dict]:
@@ -268,7 +311,7 @@ def load_workflow_path(run_id: str, cache: dict[str, str]) -> str:
 def check_trusted(check: dict, cache: dict[str, str], workflows: dict[str, str] | None = None,
                   changed_files: frozenset[str] | set[str] = frozenset()) -> bool:
     name = str(check.get("name") or "")
-    source = EXPECTED_SOURCES.get(name)
+    source = expected_source(name)
     if source is None:
         return False
     kind, value = source
@@ -346,7 +389,8 @@ def is_gate_self(check: dict, cache: dict[str, str], workflows: dict[str, str] |
 
 def evaluate(pr: dict, checks: list[dict], threads: list[dict], reviews: list[dict],
              workflows: dict[str, str] | None = None,
-             changed_files: frozenset[str] | set[str] = frozenset()) -> tuple[bool, list[str]]:
+             changed_files: frozenset[str] | set[str] = frozenset(),
+             destination_files: frozenset[str] | set[str] | None = None) -> tuple[bool, list[str]]:
     reasons: list[str] = []
     self_cache: dict[str, str] = {}
     checks = [item for item in checks
@@ -378,6 +422,22 @@ def evaluate(pr: dict, checks: list[dict], threads: list[dict], reviews: list[di
                      and check_trusted(item, trusted_cache, workflows, changed_files)
                      for item in matches):
             reasons.append("untrusted or unsuccessful check: " + expected)
+
+    # Matrix checks exist only when a non-docs change selects them, so an
+    # absent one means the job never ran. Require at least one trusted,
+    # successful check per prefix so deleting a matrix cannot green the gate.
+    # Docs-only uses effective paths (destination, or previous name when the
+    # previous name is non-docs); trust checks above keep using changed_files
+    # (old + new), so a renamed workflow still counts as changed.
+    docs_paths = changed_files if destination_files is None else destination_files
+    if any(not is_docs_only_change(path) for path in docs_paths):
+        for prefix in DYNAMIC_SOURCES:
+            matches = [item for item in checks
+                       if str(item.get("name") or "").startswith(prefix)]
+            if not any(item.get("status") == "completed" and conclusion_allowed(item)
+                       and check_trusted(item, trusted_cache, workflows, changed_files)
+                       for item in matches):
+                reasons.append("missing trusted check: " + prefix)
 
     for thread in threads:
         if thread.get("isResolved") is not True:
@@ -544,8 +604,10 @@ def run_one(number: int, known_sha: str | None = None) -> bool:
         publish_blocking(head_sha, "merge gate could not be marked pending: " + str(exc), number)
         raise
     try:
+        changed, destinations = load_changed_files(number)
         ok, reasons = evaluate(pr, load_checks(head_sha), load_threads(number),
-                               load_reviews(number), changed_files=load_changed_files(number))
+                               load_reviews(number), changed_files=changed,
+                               destination_files=destinations)
     except (GateError, OSError, ValueError, json.JSONDecodeError) as exc:
         publish_blocking(head_sha, "merge gate evaluation failed: " + str(exc), number)
         raise
