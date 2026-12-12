@@ -40,5 +40,5 @@
 # assembled at runtime. Exact commit/path/rule/line only; the current tree has no literal.
 465b490e4aafc943fac4a273b25b84b9ae8603f9:plugins/nebula/tests/test_credentials.py:curl-auth-user:506
 465b490e4aafc943fac4a273b25b84b9ae8603f9:plugins/nebula/tests/test_credentials.py:curl-auth-user:507
-a94cc19266915c42834a2047028983c16418ef3d:plugins/nebula/tests/3-test_credentials.py:curl-auth-user:506
-a94cc19266915c42834a2047028983c16418ef3d:plugins/nebula/tests/3-test_credentials.py:curl-auth-user:507
+cef07b5f6e6450b3742bce26c35fd9808b05fed76:plugins/nebula/tests/test_credentials.py:curl-auth-user:506
+cef07b5f6e6450b3742bce26c35fd9808b05fed76:plugins/nebula/tests/test_credentials.py:curl-auth-user:507
