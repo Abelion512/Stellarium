@@ -13,6 +13,9 @@ pii = importlib.import_module("nebula.pii_middleware")
 cred = importlib.import_module("nebula._credentials")
 
 MASK = "[REDACTED]"
+#: What the masker puts in place of a whole credential value, including the field
+#: marker it appends. Asserted in full so a partial replacement cannot pass.
+MASKED_FIELD = "[REDACTED]_SECRET_FIELD"
 FAKE = "Zx9fake1234abcd5678"  # synthetic value, matches no vendor shape
 
 
@@ -32,6 +35,113 @@ def test_generic_names_any_case_and_separator():
             out = masked(line)
             assert FAKE not in out, line
             assert name in out, line  # field name kept, only the value is masked
+
+
+def test_space_separated_label_is_masked():
+    # Prose labels are how a key is pasted into chat: the classifier already
+    # reads "api key" as a credential name, so the matcher must reach it too.
+    # Each case asserts the whole expected line, so a masker that drops or
+    # rewrites the original label fails here instead of passing on any leftover
+    # credential word ("key", "token", "secret") somewhere in the output.
+    for line in (f"api key: {FAKE}", f"api key={FAKE}", f"API KEY = {FAKE}",
+                 f"api key:{FAKE}", f"secret key: {FAKE}", f"access token: {FAKE}",
+                 f"client secret: {FAKE}", f"private key: {FAKE}",
+                 f"openai api key: {FAKE}", f"api/key={FAKE}",
+                 f"**api_key**: {FAKE}"):
+        out = masked(line)
+        assert FAKE not in out, line
+        assert out == line.replace(FAKE, MASKED_FIELD), (line, out)
+
+
+def test_space_separated_label_leaves_prose_alone():
+    for line in ("the secret: we met at noon", "my key: the one on the desk",
+                 "select key: value pairs from the table", "api key: rotated monthly",
+                 "the api key is rotated monthly"):
+        assert masked(line) == line, line
+
+
+def test_pathological_credential_line_is_masked_not_just_fast():
+    # The plain-text timing test never enters the credential path, so a leak on
+    # a long value went unnoticed: quoted values stopped being matched at 512
+    # characters and a huge unquoted value was never asserted as masked.
+    secret = "NEBULA-TEST-VECTOR-" * 12000  # 240 KB, no placeholder prefix
+    for text in (f"api_key={secret}", f'api_key="{secret}"'):
+        t = time.perf_counter()
+        out = masked(text)
+        assert time.perf_counter() - t < 1.0, text[:24]
+        # The whole value must be gone, not just its two ends: a masker that
+        # trimmed the first and last 60 characters would leave ~240 KB of the
+        # secret in the middle and still satisfy a boundary-only assertion.
+        assert secret not in out, text[:24]
+        assert "NEBULA-TEST-VECTOR-" not in out, (text[:24], out[:80])
+        assert secret[:60] not in out and secret[-60:] not in out, text[:24]
+        # Masking replaces the value; it does not keep a shortened copy of it.
+        assert len(out) < 1024, (text[:24], len(out))
+        assert "api_key" in out
+
+
+def test_session_credential_names_are_classified():
+    # "session" used to segment as "sessio"+"n"; the stray "n" (the n_tokens
+    # counter prefix) then suppressed the credential word after it, so
+    # session_token / sessionid / JSESSIONID reached the model raw.
+    for name in ("session_token", "SESSION_TOKEN", "session_key", "sessionid",
+                 "JSESSIONID", "jsessionid", "sessionSecret"):
+        assert cred.classify_field(name) == "SECRET", name
+    # A process session id stays unclassified (documented limit, unchanged).
+    assert cred.classify_field("session_id") is None
+    assert cred.classify_field("pass_session_id") is None
+    for line in (f"session_token={FAKE}", f"JSESSIONID={FAKE}", f"sessionid: {FAKE}"):
+        assert FAKE not in masked(line), line
+
+
+def test_fullwidth_separator_labels_are_masked():
+    # An IME types fullwidth punctuation: ： (U+FF1A) and ＝ (U+FF1D).
+    for line in (f"api_key：{FAKE}", f"api_key＝{FAKE}", f"api key：{FAKE}",
+                 f"password：{FAKE}", f"client_secret＝{FAKE}"):
+        assert FAKE not in masked(line), line
+
+
+def test_signature_field_is_masked():
+    # Signed-URL/header signatures are credentials: X-Goog-Signature is the
+    # field a Google signed URL carries, and it used to pass untouched.
+    for line in (f"X-Goog-Signature: {FAKE}", f"x-goog-signature={FAKE}",
+                 f"signature: {FAKE}", f"X-Signature: {FAKE}"):
+        assert FAKE not in masked(line), line
+
+
+def test_sentence_form_label_is_masked():
+    # "Your API key is <value>" is how a key is pasted inside a sentence.
+    for line in (f"Your API key is {FAKE}", f"the password is {FAKE}",
+                 f"my access token is {FAKE}", f"API key is {FAKE}."):
+        assert FAKE not in masked(line), line
+    # Prose that merely names a credential stays intact.
+    for line in ("the token is invalid", "the password is wrong",
+                 "the api key is rotated monthly", "the secret is that we met at noon"):
+        assert masked(line) == line, line
+
+
+def test_session_cookie_header_is_masked():
+    for line in (f"Cookie: sessionid={FAKE}; theme=dark", f"Set-Cookie: sid={FAKE}; Path=/"):
+        out = masked(line)
+        assert FAKE not in out, line
+        assert "Cookie:" in out, line
+
+
+def test_curl_basic_auth_and_scheme_less_authorization_are_masked():
+    curl_user = "curl -u deploy" + ":" + FAKE + " https://example.test/x"
+    for line in (curl_user,
+                 f"authorization: {FAKE}", f"Authorization: {FAKE}"):
+        assert FAKE not in masked(line), line
+    out = masked(f"Authorization: Bearer {FAKE}")
+    assert FAKE not in out and out.startswith("Authorization:"), out
+    assert masked("Authorization: <token>") == "Authorization: <token>"
+
+
+def test_bracketed_values_are_masked_but_placeholders_stay():
+    for line in (f"api_key=<{FAKE}>", f"api_key=[{FAKE}]", f"password=[{FAKE}]"):
+        assert FAKE not in masked(line), line
+    for keep in ("api_key=<your-api-key>", "api_key=<token>"):
+        assert masked(keep) == keep, keep
 
 
 def test_identifiers_masked_when_labeled():
@@ -389,3 +499,103 @@ def test_marker_substrings_do_not_suppress_optional_request_replacement():
     assert result is not None
     assert value not in json.dumps(result["request"])
     assert request == original
+
+
+def test_quoted_curl_user_is_masked():
+    # A shell-quoted -u argument carries the same credential as an unquoted one.
+    # Assembled at runtime: a literal user:pass pair in a curl line trips secret scanners.
+    login = "deploy" + ":" + FAKE
+    for line in (f'curl -u "{login}" https://example.test/x',
+                 f"curl -u '{login}' https://example.test/x"):
+        out = masked(line)
+        assert FAKE not in out, line
+        assert out.startswith("curl -u "), out
+
+
+def test_sentence_label_ignores_case_and_tab_separator():
+    # The sentence matcher is case-insensitive and accepts tabs, so the cheap
+    # prefilter must not drop those forms before the matcher sees them.
+    for line in (f"Your password IS {FAKE}", f"Your password\tis\t{FAKE}",
+                 f"your API key Is {FAKE}"):
+        out = masked(line)
+        assert FAKE not in out, line
+        assert "password" in out.lower() or "api key" in out.lower(), out
+
+
+def test_three_asterisk_label_is_masked():
+    # Markdown bold+italic wraps a label in three asterisks, not two.
+    for line in (f"***api_key***: {FAKE}", f"***password***={FAKE}"):
+        out = masked(line)
+        assert FAKE not in out, line
+        assert "api_key" in out or "password" in out, out
+
+
+def test_bare_cookie_value_is_masked():
+    # A cookie header value is a credential even without a name=value pair.
+    for line in (f"Cookie: {FAKE}", f"Set-Cookie: {FAKE}"):
+        out = masked(line)
+        assert FAKE not in out, line
+        assert "Cookie:" in out or "Set-Cookie:" in out, out
+
+
+def test_square_bracket_placeholder_stays_and_bracket_secret_does_not():
+    for keep in ("api_key=[YOUR_API_KEY]", "password=[INSERT_PASSWORD]", "token=[...]"):
+        assert masked(keep) == keep, keep
+    for line in (f"api_key=[{FAKE}]", f"password=[{FAKE}]"):
+        assert FAKE not in masked(line), line
+
+
+def test_scheme_less_authorization_hides_every_word():
+    # Without a real scheme the first word is part of the credential, not a label.
+    out = masked(f"Authorization: opaque {FAKE}")
+    assert "opaque" not in out, out
+    assert FAKE not in out, out
+    for scheme in ("Bearer", "Basic", "Token"):
+        out = masked(f"Authorization: {scheme} {FAKE}")
+        assert out.startswith(f"Authorization: {scheme} "), out
+        assert FAKE not in out, out
+
+
+def test_label_value_followed_by_prose_is_masked():
+    # Prose after the value is an annotation, not a reason to leave the key visible.
+    out = masked(f"API key: {FAKE} for testing")
+    assert FAKE not in out, out
+    assert out.startswith("API key: "), out
+    assert "for testing" in out, out
+
+
+def test_lowercase_sentence_secret_is_masked():
+    # A password with no digit and no capital is still a password: case is not
+    # what makes a value secret, the label in front of it is.
+    for line, secret in (("Your password is hunterxx", "hunterxx"),
+                         ("the api key is abcdefghijkl", "abcdefghijkl")):
+        out = masked(line)
+        assert secret not in out, out
+        assert "password" in out.lower() or "api key" in out.lower(), out
+
+
+def test_sentence_prose_stays_intact_after_loosening():
+    # The looser rule must not turn an ordinary English word after a label into a secret.
+    for line in ("the token is invalid", "the password is wrong", "the api key is rotated monthly",
+                 "the secret is that we met at noon", "the credential is expired",
+                 "the token is required", "the password is optional", "the api key is missing"):
+        assert masked(line) == line, line
+
+
+def test_curl_scan_is_linear_on_many_curl_words():
+    import time
+    text = ("curl " * 8000) + "x"
+    started = time.perf_counter()
+    cred.mask_credentials(text)
+    elapsed = time.perf_counter() - started
+    assert elapsed < 0.25, f"8000 curl words took {elapsed * 1000:.0f} ms"
+
+
+def test_curl_flag_and_command_are_matched_case_insensitively():
+    # The previous pattern used (?i); -U (proxy-user) and an upper-case CURL must stay masked.
+    login = "deploy" + ":" + FAKE
+    for line in (f'curl -U "{login}" https://example.test/x',
+                 f"CURL -u {login} https://example.test/x",
+                 f"Curl -U {login} https://example.test/x"):
+        out = masked(line)
+        assert FAKE not in out, out
