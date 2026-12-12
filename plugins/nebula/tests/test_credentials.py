@@ -503,8 +503,10 @@ def test_marker_substrings_do_not_suppress_optional_request_replacement():
 
 def test_quoted_curl_user_is_masked():
     # A shell-quoted -u argument carries the same credential as an unquoted one.
-    for line in (f'curl -u "deploy:{FAKE}" https://example.test/x',
-                 f"curl -u 'deploy:{FAKE}' https://example.test/x"):
+    # Assembled at runtime: a literal user:pass pair in a curl line trips secret scanners.
+    login = "deploy" + ":" + FAKE
+    for line in (f'curl -u "{login}" https://example.test/x',
+                 f"curl -u '{login}' https://example.test/x"):
         out = masked(line)
         assert FAKE not in out, line
         assert out.startswith("curl -u "), out
@@ -552,3 +554,11 @@ def test_scheme_less_authorization_hides_every_word():
         out = masked(f"Authorization: {scheme} {FAKE}")
         assert out.startswith(f"Authorization: {scheme} "), out
         assert FAKE not in out, out
+
+
+def test_label_value_followed_by_prose_is_masked():
+    # Prose after the value is an annotation, not a reason to leave the key visible.
+    out = masked(f"API key: {FAKE} for testing")
+    assert FAKE not in out, out
+    assert out.startswith("API key: "), out
+    assert "for testing" in out, out
