@@ -32,7 +32,7 @@ JWT_MATERIAL = re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-
 COOKIE_HEADER = re.compile(r'(?im)^(?:Cookie|Set-Cookie)\s*:\s*[^\r\n]*[^\s=;]+=[^\s;]+')
 HEAD = re.compile(
     r'(?P<name>[A-Za-z][A-Za-z0-9_.%\-/]{1,100}(?:[ \t]+[A-Za-z][A-Za-z0-9_.%\-/]{1,100}){0,2})'
-    r'(?P<sep>["\']?[*`]{0,2}\??[ \t]*(?:[:=]|%3[DdAa]|\t|：|＝)[ \t]*)'
+    r'(?P<sep>["\']?[*`]{0,3}\??[ \t]*(?:[:=]|%3[DdAa]|\t|：|＝)[ \t]*)'
 )
 SESSION_ASSIGN = re.compile(r'(?im)^\s*(?:JSESSIONID|sessionid)\s*=\s*[^\s]+\s*$')
 # Zero-width and bidirectional formatting characters can make a sensitive field
@@ -185,7 +185,8 @@ class Guard:
         pos=0
         while (sentence:=cred.SENTENCE_ASSIGN.search(text,pos)) is not None:
             name=unquote(unquote(sentence['name']))
-            if cred.classify_field(name)=='SECRET' and cred._secret_shaped(sentence['value']):
+            if (cred.classify_field(name)=='SECRET' and cred._secret_shaped(sentence['value'])
+                    and not cred._looks_like_reference(sentence['value'])):
                 a,b=sentence.span('value');v=sentence['value']
                 if v[:1] in ('"',"'"):a+=1;b-=1
                 add(a,b,'SECRET')
