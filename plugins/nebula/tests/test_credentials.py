@@ -499,3 +499,56 @@ def test_marker_substrings_do_not_suppress_optional_request_replacement():
     assert result is not None
     assert value not in json.dumps(result["request"])
     assert request == original
+
+
+def test_quoted_curl_user_is_masked():
+    # A shell-quoted -u argument carries the same credential as an unquoted one.
+    for line in (f'curl -u "deploy:{FAKE}" https://example.test/x',
+                 f"curl -u 'deploy:{FAKE}' https://example.test/x"):
+        out = masked(line)
+        assert FAKE not in out, line
+        assert out.startswith("curl -u "), out
+
+
+def test_sentence_label_ignores_case_and_tab_separator():
+    # The sentence matcher is case-insensitive and accepts tabs, so the cheap
+    # prefilter must not drop those forms before the matcher sees them.
+    for line in (f"Your password IS {FAKE}", f"Your password\tis\t{FAKE}",
+                 f"your API key Is {FAKE}"):
+        out = masked(line)
+        assert FAKE not in out, line
+        assert "password" in out.lower() or "api key" in out.lower(), out
+
+
+def test_three_asterisk_label_is_masked():
+    # Markdown bold+italic wraps a label in three asterisks, not two.
+    for line in (f"***api_key***: {FAKE}", f"***password***={FAKE}"):
+        out = masked(line)
+        assert FAKE not in out, line
+        assert "api_key" in out or "password" in out, out
+
+
+def test_bare_cookie_value_is_masked():
+    # A cookie header value is a credential even without a name=value pair.
+    for line in (f"Cookie: {FAKE}", f"Set-Cookie: {FAKE}"):
+        out = masked(line)
+        assert FAKE not in out, line
+        assert "Cookie:" in out or "Set-Cookie:" in out, out
+
+
+def test_square_bracket_placeholder_stays_and_bracket_secret_does_not():
+    for keep in ("api_key=[YOUR_API_KEY]", "password=[INSERT_PASSWORD]", "token=[...]"):
+        assert masked(keep) == keep, keep
+    for line in (f"api_key=[{FAKE}]", f"password=[{FAKE}]"):
+        assert FAKE not in masked(line), line
+
+
+def test_scheme_less_authorization_hides_every_word():
+    # Without a real scheme the first word is part of the credential, not a label.
+    out = masked(f"Authorization: opaque {FAKE}")
+    assert "opaque" not in out, out
+    assert FAKE not in out, out
+    for scheme in ("Bearer", "Basic", "Token"):
+        out = masked(f"Authorization: {scheme} {FAKE}")
+        assert out.startswith(f"Authorization: {scheme} "), out
+        assert FAKE not in out, out
