@@ -40,10 +40,10 @@ commit, not a mutable ref. Compare with `git grep -n "uses:" origin/main --
 - **Privileged triggers:** `labeler` and `stronsium-proof` use
   `pull_request_target`. Neither runs PR code: labeler checks out the base branch
   sparsely, and the proof producer runs only default-branch code.
-- **Defense-in-depth gap:** `labeler.yml` does not set
-  `persist-credentials: false` on its checkout. The token is read-only for
-  contents and no PR code runs, so this is low risk, but setting it matches the
-  other workflows.
+- **Defense-in-depth gap (fixed):** `labeler.yml` sets
+  `persist-credentials: false` on its checkout, matching the other workflows.
+  Credentials are not persisted; the token is read-only for contents and no PR
+  code runs.
 - **Advisory gates:** `pr-body-check.yml` and `pr-title.yml` run code from the PR
   head under `pull_request`. A PR can weaken its own body/title check. They are
   review aids, not a security boundary.
