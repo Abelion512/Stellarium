@@ -318,8 +318,11 @@ def _looks_like_code(m: re.Match) -> bool:
         return True
     if "=" in m.group("sep") and m.group("sep")[:1] == " " and _IDENT.match(value) and not any(c.isdigit() for c in value):
         return True  # ``api_key = label``: spaced assignment of a plain word is code
-    if ":" in m.group("sep") and nxt[:1] == " " and nxt[1:2].isalpha():  # prose / annotation: "token: foo bar"
-        return True
+    if ":" in m.group("sep") and nxt[:1] == " " and nxt[1:2].isalpha():
+        # Prose after the value is an annotation ("token: foo bar"), but a
+        # secret-shaped value followed by prose is still a credential
+        # ("API key: Zx9fake1234abcd5678 for testing"): mask the value token.
+        return not _secret_shaped(value)
     return False
 
 
