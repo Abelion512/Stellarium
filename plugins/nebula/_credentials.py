@@ -81,9 +81,10 @@ _FLAG = re.compile(
 # Whole header/command forms the field matcher cannot see: a cookie header value,
 # curl basic auth, and "Your API key is <value>" written as a sentence.
 _COOKIE_HEADER = re.compile(r"(?im)^(?P<head>(?:Cookie|Set-Cookie)[ \t]*:[ \t]*)(?P<value>[^\r\n]+)")
-_CURL_USER = re.compile(
-    r"(?i)(?P<head>\bcurl\b[^\n]*?[ \t]-u[ \t]+)"
-    r"(?P<value>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"']+)")  # shell-quoted -u carries the same credential
+# curl basic auth: scanned per line in one pass. The old single regex retried a lazy
+# "[^\n]*?" scan from every "curl" word, so a long line of curl words with no -u cost
+# quadratic time in user-controlled text.
+_CURL_FLAG = re.compile(r"[ \t]-u[ \t]+")
 # An authorization value is a credential even without a scheme; the scheme stays so the
 # header still reads as auth. A documentation placeholder is left alone.
 _AUTH_HEADER = re.compile(
@@ -274,10 +275,28 @@ def _looks_like_reference(value: str) -> bool:
     return bool(_BRACKET_PLACEHOLDER.fullmatch(stripped))
 
 
+# A sentence value that is a plain English word is prose, not a credential: the label
+# alone must not make "the password is wrong" a secret. Case is not what makes a value
+# secret, so a lowercase-only value is masked unless it is one of these words.
+_PROSE_VALUES = frozenset("""
+invalid valid wrong correct incorrect expired rotating rotated required optional mandatory
+missing hidden unknown secret private public empty blank enabled disabled changed updated
+stored kept shared leaked exposed safe unsafe secure insecure strong weak sensitive
+case-sensitive different same still only already never always deprecated unsupported
+configured defined documented listed provided generated created deleted removed present
+absent available unavailable supported needed used unused given taken broken fixed working
+failing that this there here what when where which who why how
+""".split())
+
+
 def _secret_shaped(value: str) -> bool:
     """A value that reads as a secret, not as an English word: "hunter2" yes, "invalid" no."""
     core = value.strip("\"'")
-    return len(core) >= 6 and any(char.isdigit() or char.isupper() for char in core)
+    if len(core) < 6:
+        return False
+    if any(char.isdigit() or char.isupper() for char in core):
+        return True
+    return core.lower() not in _PROSE_VALUES
 
 
 def _label(kind: str) -> str:
@@ -340,8 +359,50 @@ def _sub_cookie(m: re.Match) -> str:
     return f"{m.group('head')}[REDACTED]_SECRET_FIELD"
 
 
-def _sub_curl(m: re.Match) -> str:
-    return f"{m.group('head')}[REDACTED]_SECRET_FIELD"
+def _mask_curl_user(text: str) -> tuple[str, int]:
+    """Mask the credential after ``curl -u`` on each line, left to right, in one pass.
+
+    Returns (text, changes). A shell-quoted argument carries the same credential as an
+    unquoted one, and a line whose first ``curl`` has no ``-u`` after it is finished
+    immediately, so the scan stays linear.
+    """
+    if "-u" not in text or "curl" not in text.lower():
+        return text, 0
+    out: list[str] = []
+    changes = 0
+    for line in text.splitlines(keepends=True):
+        low = line.lower()
+        pos = last = 0
+        while True:
+            start = low.find("curl", pos)
+            if start < 0:
+                break
+            if start and (low[start - 1].isalnum() or low[start - 1] == "_"):
+                pos = start + 4  # "curly", not the command
+                continue
+            flag = _CURL_FLAG.search(line, start + 4)
+            if flag is None:
+                break  # no -u to the right of this curl, so none to the right of a later one
+            vstart = flag.end()
+            if vstart >= len(line):
+                break
+            quote = line[vstart]
+            if quote in "\"'":
+                close = line.find(quote, vstart + 1)
+                vend = len(line.rstrip("\r\n")) if close < 0 else close + 1
+            else:
+                vend = vstart
+                while vend < len(line) and not line[vend].isspace() and line[vend] not in "\"'":
+                    vend += 1
+            if vend <= vstart:
+                pos = vstart + 1
+                continue
+            out.append(line[last:vstart])
+            out.append("[REDACTED]_SECRET_FIELD")
+            changes += 1
+            last = pos = vend
+        out.append(line[last:])
+    return "".join(out), changes
 
 
 def _sub_auth(m: re.Match) -> str:
@@ -449,7 +510,7 @@ def mask_credentials(text: str) -> tuple[str, int]:
         text, n = _replace_changed(_AUTH_HEADER, _sub_auth, text)
         changes += n
     if "curl" in text.lower():
-        text, n = _replace_changed(_CURL_USER, _sub_curl, text)
+        text, n = _mask_curl_user(text)
         changes += n
     if ":" in text or "=" in text or "%3" in text or "：" in text or "＝" in text:
         text, n = _replace_changed(_LINE, _sub_line, text)
