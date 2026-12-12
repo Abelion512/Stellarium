@@ -13,6 +13,9 @@ pii = importlib.import_module("nebula.pii_middleware")
 cred = importlib.import_module("nebula._credentials")
 
 MASK = "[REDACTED]"
+#: What the masker puts in place of a whole credential value, including the field
+#: marker it appends. Asserted in full so a partial replacement cannot pass.
+MASKED_FIELD = "[REDACTED]_SECRET_FIELD"
 FAKE = "Zx9fake1234abcd5678"  # synthetic value, matches no vendor shape
 
 
@@ -37,6 +40,9 @@ def test_generic_names_any_case_and_separator():
 def test_space_separated_label_is_masked():
     # Prose labels are how a key is pasted into chat: the classifier already
     # reads "api key" as a credential name, so the matcher must reach it too.
+    # Each case asserts the whole expected line, so a masker that drops or
+    # rewrites the original label fails here instead of passing on any leftover
+    # credential word ("key", "token", "secret") somewhere in the output.
     for line in (f"api key: {FAKE}", f"api key={FAKE}", f"API KEY = {FAKE}",
                  f"api key:{FAKE}", f"secret key: {FAKE}", f"access token: {FAKE}",
                  f"client secret: {FAKE}", f"private key: {FAKE}",
@@ -44,7 +50,7 @@ def test_space_separated_label_is_masked():
                  f"**api_key**: {FAKE}"):
         out = masked(line)
         assert FAKE not in out, line
-        assert "key" in out.lower() or "token" in out.lower() or "secret" in out.lower(), line
+        assert out == line.replace(FAKE, MASKED_FIELD), (line, out)
 
 
 def test_space_separated_label_leaves_prose_alone():
@@ -63,7 +69,14 @@ def test_pathological_credential_line_is_masked_not_just_fast():
         t = time.perf_counter()
         out = masked(text)
         assert time.perf_counter() - t < 1.0, text[:24]
-        assert secret[:60] not in out and secret[-60:] not in out
+        # The whole value must be gone, not just its two ends: a masker that
+        # trimmed the first and last 60 characters would leave ~240 KB of the
+        # secret in the middle and still satisfy a boundary-only assertion.
+        assert secret not in out, text[:24]
+        assert "NEBULA-TEST-VECTOR-" not in out, (text[:24], out[:80])
+        assert secret[:60] not in out and secret[-60:] not in out, text[:24]
+        # Masking replaces the value; it does not keep a shortened copy of it.
+        assert len(out) < 1024, (text[:24], len(out))
         assert "api_key" in out
 
 
