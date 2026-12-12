@@ -27,6 +27,9 @@ Plugin skill coverage is documented in [`PLUGIN_SKILLS.md`](PLUGIN_SKILLS.md). I
 | Tool results are masked before they reach the model | Yes | Yes (replay of a tool result) |
 | Placeholders are restored only to authorized local destinations, never sent back to the cloud | Documented local path slots only | **Not covered by an E2E** (UNRUN) |
 | Public text without a private value stays unchanged | Yes | Yes (benign text) |
+| A credential label written as prose ("API key: ...", "api/key=...", markdown "**api_key**: ...") is read as a field name, not only a single unbroken token | Yes: a spaced or slashed name counts only when every word is known field vocabulary, so ordinary prose stays unchanged | No; unit tests only ([credentials](../tests/test_credentials.py), [guard](../tests/test_guard.py)) |
+| Credentials carried by a header or a command are masked on the middleware path too: Cookie/Set-Cookie values, Authorization without a scheme (scheme kept), curl -u, and `<...>`/`[...]` scalar values | Yes: same rules as the guard, documentation placeholders stay | No; unit tests only ([credentials](../tests/test_credentials.py)) |
+| A key pasted in a sentence ("Your API key is ..."), IME separators (`：` `＝`), and session/signature field names are read as a label | Yes: the sentence value must read as a secret (6+ characters with a digit or a capital), so "the token is invalid" stays prose | No; unit tests only ([credentials](../tests/test_credentials.py), [guard](../tests/test_guard.py)) |
 | Keep case, typo, session-bound and destination limits | Per README | Not covered by an E2E |
 | Missing host symbols, missing payload fields, failed skill registration and broken middleware masking always fail closed (withheld or denied, never unmasked, never a host crash) | Yes (see README "Missing and failing inputs"; [tests](../tests/test_robustness.py)) | Not covered by an E2E |
 
