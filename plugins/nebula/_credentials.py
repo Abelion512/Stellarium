@@ -84,7 +84,7 @@ _COOKIE_HEADER = re.compile(r"(?im)^(?P<head>(?:Cookie|Set-Cookie)[ \t]*:[ \t]*)
 # curl basic auth: scanned per line in one pass. The old single regex retried a lazy
 # "[^\n]*?" scan from every "curl" word, so a long line of curl words with no -u cost
 # quadratic time in user-controlled text.
-_CURL_FLAG = re.compile(r"[ \t]-u[ \t]+")
+_CURL_FLAG = re.compile(r"[ \t]-u[ \t]+", re.IGNORECASE)  # curl also takes -U (proxy-user)
 # An authorization value is a credential even without a scheme; the scheme stays so the
 # header still reads as auth. A documentation placeholder is left alone.
 _AUTH_HEADER = re.compile(
@@ -366,7 +366,8 @@ def _mask_curl_user(text: str) -> tuple[str, int]:
     unquoted one, and a line whose first ``curl`` has no ``-u`` after it is finished
     immediately, so the scan stays linear.
     """
-    if "-u" not in text or "curl" not in text.lower():
+    low_text = text.lower()
+    if "-u" not in low_text or "curl" not in low_text:
         return text, 0
     out: list[str] = []
     changes = 0
