@@ -503,8 +503,8 @@ def test_marker_substrings_do_not_suppress_optional_request_replacement():
 
 def test_quoted_curl_user_is_masked():
     # A shell-quoted -u argument carries the same credential as an unquoted one.
-    # Assembled at runtime: a literal user:pass pair in a curl line trips secret scanners.
-    login = "deploy" + ":" + FAKE
+    # Assembled at runtime: a literal user:pass pair in a curl line trips secret scanners.  # gitleaks:allow
+    login = "deploy" + ":" + FAKE  # gitleaks:allow
     for line in (f'curl -u "{login}" https://example.test/x',
                  f"curl -u '{login}' https://example.test/x"):
         out = masked(line)
