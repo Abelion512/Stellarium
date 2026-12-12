@@ -589,3 +589,13 @@ def test_curl_scan_is_linear_on_many_curl_words():
     cred.mask_credentials(text)
     elapsed = time.perf_counter() - started
     assert elapsed < 0.25, f"8000 curl words took {elapsed * 1000:.0f} ms"
+
+
+def test_curl_flag_and_command_are_matched_case_insensitively():
+    # The previous pattern used (?i); -U (proxy-user) and an upper-case CURL must stay masked.
+    login = "deploy" + ":" + FAKE
+    for line in (f'curl -U "{login}" https://example.test/x',
+                 f"CURL -u {login} https://example.test/x",
+                 f"Curl -U {login} https://example.test/x"):
+        out = masked(line)
+        assert FAKE not in out, out
