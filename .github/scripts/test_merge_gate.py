@@ -133,7 +133,8 @@ class MergeGateTest(unittest.TestCase):
                 patch.object(merge_gate, "repo_path", side_effect=lambda suffix: suffix):
             paths, destinations = merge_gate.load_changed_files(1)
         self.assertEqual(paths, {"new/merge-gate.yml", merge_gate.GATE_WORKFLOW, "a.py"})
-        self.assertEqual(destinations, {"new/merge-gate.yml", "a.py"})
+        # Previous name is non-docs, so it is the effective classification path.
+        self.assertEqual(destinations, {merge_gate.GATE_WORKFLOW, "a.py"})
         capped = [{"filename": "f" + str(index)} for index in range(merge_gate.FILES_API_LIMIT)]
         with patch.object(merge_gate, "api_pages", return_value=capped), \
                 patch.object(merge_gate, "repo_path", side_effect=lambda suffix: suffix):
@@ -319,15 +320,43 @@ class MergeGateTest(unittest.TestCase):
                                changed_files={"README.md"})
         self.assertTrue(ok, reasons)
 
-    def test_rename_to_docs_path_does_not_require_dynamic_checks(self):
-        # Destination-only classification: the old code path in changed_files
-        # must not make a rename-to-docs PR look non-docs.
+    def test_doc_to_doc_rename_does_not_require_dynamic_checks(self):
+        # Genuine doc rename: previous name is docs too, so the effective
+        # classification path is the docs destination.
         checks, threads, reviews = green_inputs()
         ok, reasons = evaluate(
             pr(), checks, threads, reviews, workflows=workflows_for(checks),
-            changed_files={"plugins/nebula/old.py", "docs/nebula.md"},
+            changed_files={"docs/old.md", "docs/nebula.md"},
             destination_files={"docs/nebula.md"})
         self.assertTrue(ok, reasons)
+
+    def test_code_to_docs_rename_requires_dynamic_checks(self):
+        # Code renamed to a docs path: the loader's effective path is the
+        # non-docs previous name, so matrix checks stay required.
+        checks, threads, reviews = green_inputs()
+        ok, reasons = evaluate(
+            pr(), checks, threads, reviews, workflows=workflows_for(checks),
+            changed_files={"plugins/nebula/x.py", "docs/x.md"},
+            destination_files={"plugins/nebula/x.py"})
+        self.assertFalse(ok)
+        self.assertTrue(any("plugin (plugins/" in reason for reason in reasons), reasons)
+        self.assertTrue(any("Real Hermes E2E (" in reason for reason in reasons), reasons)
+
+    def test_loader_effective_path_for_renames(self):
+        cases = [
+            ({"filename": "docs/x.md", "previous_filename": "plugins/nebula/x.py"},
+             "plugins/nebula/x.py"),
+            ({"filename": "docs/b.md", "previous_filename": "docs/a.md"}, "docs/b.md"),
+            ({"filename": "README.md", "previous_filename": "docs/a.md"}, "README.md"),
+            ({"filename": "docs/x.md"}, "docs/x.md"),
+        ]
+        for item, effective in cases:
+            with self.subTest(item=item):
+                with patch.object(merge_gate, "api_pages", return_value=[item]), \
+                        patch.object(merge_gate, "repo_path", side_effect=lambda suffix: suffix):
+                    paths, destinations = merge_gate.load_changed_files(1)
+                self.assertEqual(destinations, {effective})
+                self.assertTrue({item["filename"], effective} <= paths)
 
     def test_renamed_workflow_still_counts_as_changed_for_trust(self):
         # Tamper checks keep seeing the old path even when the destination
