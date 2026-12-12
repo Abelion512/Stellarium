@@ -187,12 +187,13 @@ def load_pr(number: int) -> dict:
 
 
 def load_changed_files(number: int) -> tuple[set[str], set[str]]:
-    """(every touched path, destination paths) a PR changes.
+    """(every touched path, effective classification paths) a PR changes.
 
     The full set (old + new names) feeds trust/tamper checks so a rewritten
-    or renamed trusted workflow cannot self-approve. Destinations alone feed
-    docs-only classification, so renaming a code file to a docs path is
-    docs-only, matching what CI runs on the head tree.
+    or renamed trusted workflow cannot self-approve. The second set feeds
+    docs-only classification with one effective path per file: the filename,
+    unless a previous_filename exists and is non-docs, in which case the
+    previous name (renaming code to a docs path stays relevant).
     """
     files = api_pages(repo_path("/pulls/" + str(number) + "/files"), "files")
     if len(files) >= FILES_API_LIMIT:
@@ -203,8 +204,12 @@ def load_changed_files(number: int) -> tuple[set[str], set[str]]:
     destinations: set[str] = set()
     for item in files:
         # A rename lists the new path only, so keep the old one too.
+        previous = item.get("previous_filename")
         if isinstance(item.get("filename"), str):
-            destinations.add(item["filename"])
+            if isinstance(previous, str) and not is_docs_only_change(previous):
+                destinations.add(previous)
+            else:
+                destinations.add(item["filename"])
         for key in ("filename", "previous_filename"):
             if isinstance(item.get(key), str):
                 paths.add(item[key])
@@ -421,8 +426,9 @@ def evaluate(pr: dict, checks: list[dict], threads: list[dict], reviews: list[di
     # Matrix checks exist only when a non-docs change selects them, so an
     # absent one means the job never ran. Require at least one trusted,
     # successful check per prefix so deleting a matrix cannot green the gate.
-    # Docs-only uses destination paths only; trust checks above keep using
-    # changed_files (old + new), so a renamed workflow still counts as changed.
+    # Docs-only uses effective paths (destination, or previous name when the
+    # previous name is non-docs); trust checks above keep using changed_files
+    # (old + new), so a renamed workflow still counts as changed.
     docs_paths = changed_files if destination_files is None else destination_files
     if any(not is_docs_only_change(path) for path in docs_paths):
         for prefix in DYNAMIC_SOURCES:

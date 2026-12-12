@@ -51,6 +51,12 @@ jobs:
           changed=""
           if [ -n "$base" ] && ! echo "$base" | grep -qE '^0+$'; then
             changed=$(git diff --name-only "$base" HEAD 2>/dev/null) || base=""
+            # --name-only lists only rename destinations, so code renamed to a
+            # docs path would look docs-only. Append rename sources so
+            # relevance and plugin selection keep seeing the removed code.
+            if [ -n "$base" ]; then
+              changed="$changed"$'\n'"$(git diff --name-status --find-renames "$base" HEAD 2>/dev/null | awk 'BEGIN{FS="\t"} $1 ~ /^R/ {print $2}')"
+            fi
           else
             base=""
           fi
