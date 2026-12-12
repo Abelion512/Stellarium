@@ -375,3 +375,14 @@ def test_sentence_form_label_is_withheld():
     g = Guard()
     for text in ("the token is invalid", "the password is wrong", "the api key is rotated monthly"):
         assert g.text(text, g.session("sentence-prose")) == text, text
+
+
+def test_guard_masks_three_asterisk_label():
+    for text in (f'***api_key***: Zx9fake1234abcd5678', '***password***=hunter2x'):
+        assert Guard().request({'m':text},session_id='a')['request']['m']!=text
+
+
+def test_guard_keeps_documented_sentence_placeholder():
+    for text in ('Your API key is YOUR_API_KEY','Your password is <your-password>',
+                 'the api key is ${API_KEY}'):
+        assert Guard().request({'m':text},session_id='a')['request']['m']==text
