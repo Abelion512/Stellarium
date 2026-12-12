@@ -65,7 +65,7 @@ _VALUE = (r"(?:\"[^\"\n]*\"|'[^'\n]*'"  # quoted scalar: whole, spaces and lengt
           r"|[^\s\"',;&<>{}\[\]()/$=][^\s\"',;&<>{}\[\]()]*)")
 _ASSIGN = re.compile(
     rf"(?P<name>{_NAME})"
-    r"(?P<sep>[\"']?[*`]{0,2}\??[ \t]*(?:[:=]|%3[DdAa]|[：＝])[ \t]*)"  # *` : markdown emphasis; ：＝ IME
+    r"(?P<sep>[\"']?[*`]{0,3}\??[ \t]*(?:[:=]|%3[DdAa]|[：＝])[ \t]*)"  # *` : markdown emphasis (up to ***); ：＝ IME
     rf"(?P<value>{_VALUE})"
 )
 # Line-start "NAME: several words" / "NAME=several words" (.env, YAML, prose notes): whole rest of the line.
@@ -81,16 +81,28 @@ _FLAG = re.compile(
 # Whole header/command forms the field matcher cannot see: a cookie header value,
 # curl basic auth, and "Your API key is <value>" written as a sentence.
 _COOKIE_HEADER = re.compile(r"(?im)^(?P<head>(?:Cookie|Set-Cookie)[ \t]*:[ \t]*)(?P<value>[^\r\n]+)")
-_CURL_USER = re.compile(r"(?i)(?P<head>\bcurl\b[^\n]*?[ \t]-u[ \t]+)(?P<value>[^\s\"']+)")
+_CURL_USER = re.compile(
+    r"(?i)(?P<head>\bcurl\b[^\n]*?[ \t]-u[ \t]+)"
+    r"(?P<value>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"']+)")  # shell-quoted -u carries the same credential
 # An authorization value is a credential even without a scheme; the scheme stays so the
 # header still reads as auth. A documentation placeholder is left alone.
 _AUTH_HEADER = re.compile(
     r"(?im)^(?P<head>(?:proxy-)?authorization[ \t]*:[ \t]*)(?P<scheme>[A-Za-z]+[ \t]+)?(?P<value>[^\r\n]+)")
+# Only these read as a scheme; any other first word is part of the credential, so a
+# scheme-less "Authorization: opaque <token>" cannot keep its first word visible.
+_AUTH_SCHEMES = frozenset({
+    "basic", "bearer", "digest", "hoba", "mutual", "negotiate", "ntlm", "oauth",
+    "scram-sha-1", "scram-sha-256", "vapid", "aws4-hmac-sha256", "apikey", "sso-key",
+    "token", "bot", "jwt", "saml",
+})
 _NAME_PLAIN = rf"{_WORD}(?:[ \t]+{_WORD}){{0,2}}"  # same shape, backtracking allowed: "API key" before "is"
 SENTENCE_ASSIGN = re.compile(
     rf"(?P<name>{_NAME_PLAIN})(?P<sep>[ \t]+is[ \t]+)(?P<value>{_VALUE})",
     re.IGNORECASE,
 )
+# Same shape as SENTENCE_ASSIGN's separator, so the prefilter never drops a form the
+# matcher accepts ("IS", tab-separated).
+_SENTENCE_HINT = re.compile(r"[ \t]is[ \t]", re.IGNORECASE)
 
 _SPLIT = re.compile(r"[_.\-]+")
 
@@ -139,6 +151,7 @@ _PLACEHOLDER_START = ("[REDACTED", "${", "$(", "{{", "%(", "***", "xxx", "your_"
 # with '<' (no closing '>', digits/spaces inside, trailing characters) is not
 # a placeholder and must be masked.
 _ANGLE_PLACEHOLDER = re.compile(r"<(?:your[-_][^<>\s]+|\.\.\.|[A-Za-z]+(?:[-_][A-Za-z]+)*)>")
+_BRACKET_PLACEHOLDER = re.compile(r"\[(?:[A-Z][A-Z0-9_\-]{2,}|\.\.\.)\]")
 
 
 # Case is not a reliable word boundary: paSsWOrD and CoMPASs must not
@@ -255,7 +268,10 @@ def _looks_like_reference(value: str) -> bool:
     if low in _TYPE_WORDS or low.startswith(_PLACEHOLDER_START) or bool(_PATH_VALUE.match(value)) or _plain_url(value):
         return True
     stripped = value.strip()
-    return stripped.startswith("<") and bool(_ANGLE_PLACEHOLDER.fullmatch(stripped))
+    if stripped.startswith("<") and _ANGLE_PLACEHOLDER.fullmatch(stripped):
+        return True
+    # "[YOUR_API_KEY]" is documentation; a mixed-case bracket value is still a credential.
+    return bool(_BRACKET_PLACEHOLDER.fullmatch(stripped))
 
 
 def _secret_shaped(value: str) -> bool:
@@ -315,7 +331,10 @@ def _sub_assign(m: re.Match) -> str:
 
 
 def _sub_cookie(m: re.Match) -> str:
-    return f"{m.group('head')}[REDACTED]_SECRET_FIELD" if "=" in m.group("value") else m.group(0)
+    value = m.group("value").strip()
+    if not value or value.startswith("[REDACTED") or _looks_like_reference(value):
+        return m.group(0)  # a bare value is a credential too, not only a name=value pair
+    return f"{m.group('head')}[REDACTED]_SECRET_FIELD"
 
 
 def _sub_curl(m: re.Match) -> str:
@@ -326,7 +345,9 @@ def _sub_auth(m: re.Match) -> str:
     value = m.group("value").strip()
     if not value or value.startswith("[REDACTED") or _looks_like_reference(value):
         return m.group(0)
-    return f"{m.group('head')}{m.group('scheme') or ''}[REDACTED]_SECRET_FIELD"
+    scheme = (m.group("scheme") or "").strip()
+    keep = m.group("scheme") if scheme.lower() in _AUTH_SCHEMES else ""
+    return f"{m.group('head')}{keep}[REDACTED]_SECRET_FIELD"
 
 
 def _scan_sentence(text: str) -> tuple[str, int]:
@@ -432,7 +453,7 @@ def mask_credentials(text: str) -> tuple[str, int]:
         changes += n
         text, n = _scan_assign(text)
         changes += n
-    if " is " in text:
+    if _SENTENCE_HINT.search(text):
         text, n = _scan_sentence(text)
         changes += n
     if "--" in text:
@@ -452,7 +473,8 @@ def mask_value_for_key(key: str, value: str) -> tuple[str, int]:
     if low in _AUTH_KEYS:
         scheme, _, rest = value.partition(" ")
         if rest and not rest.startswith("[REDACTED"):
-            return f"{scheme} [REDACTED]_SECRET_FIELD", 1
+            keep = f"{scheme} " if scheme.lower() in _AUTH_SCHEMES else ""
+            return f"{keep}[REDACTED]_SECRET_FIELD", 1
         return (value, 0) if rest else ("[REDACTED]_SECRET_FIELD", 1)
     kind = classify_field(key)
     if kind is None:
