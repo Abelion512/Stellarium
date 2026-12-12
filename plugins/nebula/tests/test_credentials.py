@@ -562,3 +562,30 @@ def test_label_value_followed_by_prose_is_masked():
     assert FAKE not in out, out
     assert out.startswith("API key: "), out
     assert "for testing" in out, out
+
+
+def test_lowercase_sentence_secret_is_masked():
+    # A password with no digit and no capital is still a password: case is not
+    # what makes a value secret, the label in front of it is.
+    for line, secret in (("Your password is hunterxx", "hunterxx"),
+                         ("the api key is abcdefghijkl", "abcdefghijkl")):
+        out = masked(line)
+        assert secret not in out, out
+        assert "password" in out.lower() or "api key" in out.lower(), out
+
+
+def test_sentence_prose_stays_intact_after_loosening():
+    # The looser rule must not turn an ordinary English word after a label into a secret.
+    for line in ("the token is invalid", "the password is wrong", "the api key is rotated monthly",
+                 "the secret is that we met at noon", "the credential is expired",
+                 "the token is required", "the password is optional", "the api key is missing"):
+        assert masked(line) == line, line
+
+
+def test_curl_scan_is_linear_on_many_curl_words():
+    import time
+    text = ("curl " * 8000) + "x"
+    started = time.perf_counter()
+    cred.mask_credentials(text)
+    elapsed = time.perf_counter() - started
+    assert elapsed < 0.25, f"8000 curl words took {elapsed * 1000:.0f} ms"
