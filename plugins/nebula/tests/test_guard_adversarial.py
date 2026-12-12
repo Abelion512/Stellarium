@@ -563,3 +563,16 @@ def test_pk_live_is_public_not_masked_as_secret():
     assert public_key in decision_json(result)
     masked_text, _ = cred.mask_credentials(f"using {public_key} now")
     assert public_key in masked_text
+
+@pytest.mark.parametrize("label", ["SECRET KEY", "**SECRET KEY**", "secret-key"])
+def test_combined_secret_label_and_reference_value_is_masked(label):
+    """#81 recognises spaced/markdown SECRET labels; #79 stops reerence
+    exclusions from exempting values under a SECRET label. Both must hold."""
+    guard = Guard()
+    for value in ("snake_case_ref_value", "cfg.value.path", "$HOME_TOKEN_X"):
+        content = f"{label}: {value}"
+        result = guard.required_policy(
+            "request", request=request_for(content), session_id="secret-ref-combined"
+        )
+        assert result.get("allow") is True, result
+        assert value not in decision_json(result), (content, result)
