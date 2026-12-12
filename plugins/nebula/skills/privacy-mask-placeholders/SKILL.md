@@ -42,8 +42,9 @@ system-prompt note via register_system_prompt_section; keep both consistent.
 
 - Mapping lives in process memory per session; restart or expiry loses
   restoration. No map on disk.
-- Cookie/session detection is structural: JSON {"sessionid":"abc"}, prose
-  user_session=abc, and bare name=value pairs can pass unflagged.
+- Cookie/session detection is structural: JSON {"sessionid":...} fields and
+  JSESSIONID/sessionid assignments are denied in required mode, while prose
+  user_session=abc and bare name=value pairs can pass unflagged.
 - CLI final may restore known exact tokens; API/gateway output does not.
 
 ## Verification
