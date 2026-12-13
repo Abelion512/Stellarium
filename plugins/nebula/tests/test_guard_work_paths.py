@@ -157,3 +157,15 @@ def test_symlink_out_of_a_work_root_stays_masked(tmp_path):
     assert str(root / "link" / "id_rsa") not in out
     assert "id_rsa" not in out
     assert "today" in out
+
+def test_a_denied_call_does_not_widen_the_session_roots():
+    """The guard refuses the request, so the directories it named must not become readable."""
+    g = Guard()
+    s = g.session("deny")
+    token = TOKEN.search(g.text("open /home/someone/report.txt", s))[0]
+    request = g.tool_request("terminal", {"command": "cat " + token + " /home/someone/private/notes.txt"},
+                             session_id="deny")
+    assert g.pre_tool(request["args"])["action"] == "block"
+    assert not any("private" in root for root in s.roots)
+    text = "see /home/someone/private/other.txt now"
+    assert g.text(text, s) != text
