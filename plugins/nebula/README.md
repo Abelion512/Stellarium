@@ -1,6 +1,6 @@
 # Privacy Guard for Hermes Agent
 
-This plugin combines Hermes's native secret redactor with session-local masking for PII, credentials and paths. The repository merge is not a release, an installed-profile migration, or verification on a user's laptop. Do not enable it for daily use based only on unit-test counts.
+This plugin combines Hermes's native secret redactor with session-local masking for PII, credentials and paths outside the session's work roots. The repository merge is not a release, an installed-profile migration, or verification on a user's laptop. Do not enable it for daily use based only on unit-test counts.
 
 ## Required host
 
@@ -31,7 +31,7 @@ The plugin uses Hermes's supported `register_system_prompt_section` API to add a
 
 - Mapping stays in local process memory, per session, with random tokens. Restart/expiry loses restoration. No map is saved to disk.
 - Credentials never restore. CLI final may restore known exact PII/path tokens. API/gateway output does not restore them.
-- Only known PATH tokens in `read_file`, `write_file`, `patch`, `search_files` path slots can restore for local execution. Shell/terminal, URLs, outbound messages and masked delegate goals are blocked rather than interpolated. This can limit coding workflows; it is not transparent shell support.
+- A path under a session work root (the process working directory, plus every directory a tool call names) is work material and reaches the model unchanged; only a path outside those roots is masked. Only known PATH tokens in `read_file`, `write_file`, `patch`, `search_files` path slots can restore for local execution. Shell/terminal, URLs, outbound messages and masked delegate goals are blocked rather than interpolated.
 - Required mode checks main/aux model payloads, schemas, JSON tool arguments and tool-result replay. Main text/reasoning/interim replies are held until the final transform.
 - Recognized authentication-session material (header/storage cookie values, JSESSIONID/sessionid assignments, JWT-shaped data) is denied before model delivery. Generic process session_id values are not proof of credentials. Tool definitions are documentation, not live cookie containers; recognized values are still redacted. Normal documentation mentioning cookies is allowed. Coverage is structural/header detection, not full cookie detection. Prose user_session=abc logged_in=yes, bare name=value and unknown unlabelled opaque values can pass detection.
 - Images/audio/binary/unsupported objects are denied, not inspected by OCR. Unsupported provider transports deny in required mode. This plugin's guarded dispatch route is OpenAI SDK Chat Completions, not Responses/Codex, Anthropic/Bedrock/Gemini adapters or MoA. Native Anthropic/Gemini payloads are checked by the matching pinned core (see "Native route boundary"), not by this plugin's adapters.
