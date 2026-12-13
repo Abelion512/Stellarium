@@ -301,6 +301,19 @@ def test_a_huge_position_does_not_kill_the_cards_endpoint():
     assert len(review_ui.cards()) == 2
 
 
+def test_a_boolean_position_falls_back_to_the_file_index():
+    path = review_queue.queue_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+    rows = [{'id': 'row%d' % index, 'pos': index, 'ts': now, 'span': 'x', 'rule': 'email'}
+            for index in range(5)]
+    rows.append({'id': 'bool', 'pos': True, 'ts': now, 'span': 'y', 'rule': 'phone'})
+    path.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
+    # float(True) is 1.0, which would put the last row second; the fallback keeps it last.
+    assert [row['id'] for row in review_queue.records()][-1] == 'bool'
+    assert [row['id'] for row in review_queue.records()][:5] == ['row%d' % index for index in range(5)]
+
+
 def test_a_failed_rollback_purge_is_deferred(monkeypatch):
     guard = Guard()
     session = guard.session('rollback')

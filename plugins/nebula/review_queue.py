@@ -201,7 +201,11 @@ def _forget_pending(pending_path: Path, session: str) -> None:
 def _position(row: dict, fallback: int) -> float:
     """Sort key for one row: its recorded position, or its file index when unusable."""
     try:
-        value = float(row.get("pos", fallback))
+        raw = row.get("pos", fallback)
+        if isinstance(raw, bool):
+            # JSON true is not a position: float(True) would put the row first.
+            raise TypeError("bool position")
+        value = float(raw)
     except (TypeError, ValueError, OverflowError):
         # A hand-edited pos can be a 401-digit integer, which float() refuses to convert.
         return float(fallback)
