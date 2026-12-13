@@ -317,7 +317,7 @@ def main() -> int:
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        return 0
+        pass
     finally:
         server.server_close()
     return 0

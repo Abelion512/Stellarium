@@ -175,8 +175,8 @@ def _cli_auth_spans(text):
     work stays linear in the length of the text.
 
     The rule is the one the pattern had: the command word, whitespace, the flag
-    somewhere later on the same line, then its value. curl needs whitespace between
-    the flag and the value; ``mysql -pVALUE`` does not.
+    somewhere later on the same line, then its value. curl takes its value after a
+    space; mysql's password flag takes the value with no space at all.
     """
     for line in re.finditer(r'[^\n]+', text):
         body = line.group(0)
