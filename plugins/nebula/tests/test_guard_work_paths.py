@@ -169,3 +169,14 @@ def test_a_denied_call_does_not_widen_the_session_roots():
     assert not any("private" in root for root in s.roots)
     text = "see /home/someone/private/other.txt now"
     assert g.text(text, s) != text
+
+def test_session_roots_stay_bounded_to_the_directories_in_use():
+    """Roots describe the session's current work, not every path that ever passed through it."""
+    g = Guard()
+    s = g.session("grow")
+    for i in range(200):
+        g.tool_request("read_file", {"path": "/tmp/probe%d/file.txt" % i}, session_id="grow")
+    assert len(s.roots) <= 32
+    assert "/tmp/probe199" in s.roots
+    text = "see /tmp/probe199/other.txt"
+    assert g.text(text, s) == text
