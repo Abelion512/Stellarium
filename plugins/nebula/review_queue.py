@@ -45,6 +45,7 @@ MAX_BYTES = 512 * 1024
 MAX_SPAN = 512
 MAX_CONTEXT = 200
 MAX_TTL_HOURS = 168
+MAX_PENDING = 64
 DIR_MODE = 0o700
 FILE_MODE = 0o600
 ENV_DIR = "NEBULA_REVIEW_DIR"
@@ -158,6 +159,44 @@ def _record_id(rule: str, digest: str, session: str) -> str:
     return hashlib.sha256(f"{rule}\x00{digest}\x00{session}".encode("utf-8")).hexdigest()[:16]
 
 
+def _append_json(path: Path, row: dict) -> None:
+    """Append one JSON row; a separate path from the queue's atomic rewrite on purpose."""
+    line = json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n"
+    handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, FILE_MODE)
+    try:
+        _secure(handle, path)
+        _write_all(handle, line.encode("utf-8"))
+    finally:
+        os.close(handle)
+
+
+def _pending_path() -> Path:
+    """Where session purges that could not finish are written down, beside the queue."""
+    return queue_path().with_name("pending.jsonl")
+
+
+def _purge_rows(path: Path, session: str) -> int:
+    """Drop one session's rows; the caller holds the lock."""
+    rows = _read(path)
+    keep = [row for row in rows if row.get("session") != session]
+    if len(keep) == len(rows):
+        return 0
+    _write(path, keep)
+    return len(rows) - len(keep)
+
+
+def _forget_pending(pending_path: Path, session: str) -> None:
+    """Remove one nonce from the pending list; the caller holds the lock."""
+    rows = [row for row in _read(pending_path) if row.get("session") != session]
+    if not rows:
+        try:
+            pending_path.unlink()
+        except OSError:
+            pass
+        return
+    _write(pending_path, rows)
+
+
 def _size(path: Path) -> int:
     try:
         return path.stat().st_size
@@ -210,6 +249,7 @@ def record(
     rule already recorded this value in this session, or when a cap is reached.
     """
     try:
+        flush_pending()
         if not isinstance(value, str) or not value or len(value) > MAX_SPAN:
             _warn("candidate longer than the span limit")
             return None
@@ -258,9 +298,69 @@ def record(
         return None
 
 
+def defer_purge(session: str) -> bool:
+    """Write a session purge down so it survives a failed rewrite and can be retried.
+
+    Called from the guard's close path: the session object is about to be dropped, so
+    the nonce is the only thing left that can find those rows again.
+    """
+    try:
+        if not session:
+            return False
+        with _locked(queue_path()):
+            pending_path = _pending_path()
+            rows = [row for row in _read(pending_path) if row.get("session")]
+            if any(row.get("session") == session for row in rows):
+                return True
+            rows.append({"session": session})
+            if len(rows) > MAX_PENDING:
+                _write(pending_path, rows[-MAX_PENDING:])
+            else:
+                # An append, not a rewrite: the queue's own rewrite is what just failed.
+                _append_json(pending_path, {"session": session})
+            return True
+    except Exception:
+        return False
+
+
+def flush_pending() -> int:
+    """Retry the deferred session purges, oldest first; returns how many finished.
+
+    The trigger is every queue operation (``record``, ``purge``, ``purge_expired``,
+    ``restore``) plus the next ``close``: the guard calls this on its own request path,
+    so a purge that failed once is retried as soon as the queue is touched again.
+    """
+    try:
+        with _locked(queue_path()):
+            pending_path = _pending_path()
+            sessions = [row["session"] for row in _read(pending_path) if row.get("session")]
+            if not sessions:
+                return 0
+            queue = queue_path()
+            finished = 0
+            remaining = []
+            for session in sessions:
+                try:
+                    _purge_rows(queue, session)
+                    finished += 1
+                except Exception:
+                    remaining.append({"session": session})
+            if remaining:
+                _write(pending_path, remaining)
+            else:
+                try:
+                    pending_path.unlink()
+                except OSError:
+                    pass
+            return finished
+    except Exception:
+        return 0
+
+
 def purge(record_id: str) -> int:
     """Drop one record, the verdict path; returns how many records were removed."""
     try:
+        flush_pending()
         with _locked(queue_path()):
             path = queue_path()
             rows = _read(path)
@@ -274,19 +374,20 @@ def purge(record_id: str) -> int:
 
 
 def purge_session(session: str) -> int:
-    """Drop every record from one session, called when the host ends that session."""
+    """Drop every record from one session, called when the host ends that session.
+
+    A rewrite that fails leaves the nonce in the pending list instead of losing it
+    with the session object, so the next queue operation finishes the job.
+    """
+    if not session:
+        return 0
     try:
-        if not session:
-            return 0
         with _locked(queue_path()):
-            path = queue_path()
-            rows = _read(path)
-            keep = [row for row in rows if row.get("session") != session]
-            if len(keep) == len(rows):
-                return 0
-            _write(path, keep)
-            return len(rows) - len(keep)
+            removed = _purge_rows(queue_path(), session)
+            _forget_pending(_pending_path(), session)
+            return removed
     except Exception:
+        defer_purge(session)
         return 0
 
 
@@ -300,6 +401,7 @@ def purge_expired(ttl: int | None = None) -> int:
         limit = ttl_seconds() if ttl is None else max(0, int(ttl))
         if not limit:
             return 0
+        flush_pending()
         with _locked(queue_path()):
             path = queue_path()
             rows = _read(path)

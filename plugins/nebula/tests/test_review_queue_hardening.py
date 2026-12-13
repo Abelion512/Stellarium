@@ -206,3 +206,56 @@ def test_a_withheld_payload_becomes_a_reviewable_candidate():
     row = next(item for item in _rows() if item['rule'] == 'oversize_text')
     assert len(row['span']) == review_queue.MAX_SPAN
     assert 'withheld whole' in row['context']
+
+
+def _pending():
+    path = review_queue._pending_path()  # pylint: disable=protected-access
+    if not path.is_file():
+        return []
+    return [json.loads(line)['session'] for line in path.read_text(encoding='utf-8').splitlines() if line.strip()]
+
+
+def test_a_failed_purge_is_retried_on_the_next_operation(monkeypatch):
+    review_queue.record(kind='PII', rule='email', value='a@b.test', session='doomed')
+    working_write = review_queue._write  # pylint: disable=protected-access
+
+    def broken_write(path, rows):
+        raise OSError('disk gone')
+
+    monkeypatch.setattr(review_queue, '_write', broken_write)
+    assert review_queue.purge_session('doomed') == 0
+    assert _pending() == ['doomed'], 'the nonce must survive the failed rewrite'
+
+    monkeypatch.setattr(review_queue, '_write', working_write)
+    review_queue.purge_expired()  # any queue operation retries the pending purge
+    assert _pending() == []
+    assert _rows() == []
+
+
+def test_pending_purges_are_bounded():
+    for index in range(review_queue.MAX_PENDING + 5):
+        assert review_queue.defer_purge('session-%d' % index)
+    pending = _pending()
+    assert len(pending) == review_queue.MAX_PENDING
+    assert 'session-0' not in pending
+    assert pending[-1] == 'session-%d' % (review_queue.MAX_PENDING + 4)
+
+
+def test_close_writes_down_a_purge_it_cannot_finish(monkeypatch):
+    guard = Guard()
+    _request(guard, 'mail a@b.test', session='closing')
+    assert _rows()
+    working_write = review_queue._write  # pylint: disable=protected-access
+
+    def broken_write(path, rows):
+        raise OSError('disk gone')
+
+    monkeypatch.setattr(review_queue, '_write', broken_write)
+    guard.close('closing')
+    assert _pending(), 'close must leave the nonce behind when the rewrite fails'
+    stranded = _pending()[0]
+
+    monkeypatch.setattr(review_queue, '_write', working_write)
+    _request(Guard(), 'mail c@d.test', session='next')  # the next operation retries it
+    assert _pending() == []
+    assert all(row['session'] != stranded for row in _rows())

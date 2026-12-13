@@ -842,7 +842,8 @@ class Guard:
         try:
             with self.lock:s=self.sessions.pop(session_id,None)
             # The queue outlives the mapping only until the session ends: nothing is left on disk
-            # to review once the values can no longer be restored.
+            # to review once the values can no longer be restored. A purge that cannot finish
+            # writes its nonce down first, so the next queue operation retries it.
             if s is not None:review_queue.purge_session(s.nonce)
         except Exception:
             pass  # teardown must never break the host session loop
