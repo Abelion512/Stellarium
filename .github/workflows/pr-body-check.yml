@@ -16,6 +16,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          # The identity check reads the PR's commits, so it needs the history
+          # behind the base sha rather than a single fetched commit.
+          fetch-depth: 0
       - name: Test PR body validation
         run: python -m unittest discover -s .github/tests -p test_pr_body_check.py
       - name: Require substantive PR rationale and verification
@@ -28,3 +31,10 @@ jobs:
         env:
           PR_CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
         run: python .github/scripts/check_nonempty_pr.py
+      - name: Test commit identity check
+        run: python -m unittest discover -s .github/tests -p test_commit_identity.py
+      - name: Require verified commit identities
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python .github/scripts/check_commit_identity.py
