@@ -344,10 +344,9 @@ class Guard:
         else:
             for recorded,record_id in s.recent:
                 if recorded > seq and review_queue.purge(record_id) < 0:
-                    # The rewrite failed, so the row is still on disk: hand the session to
-                    # the pending list, which the next queue operation retries.
-                    review_queue.defer_purge(s.nonce)
-                    break
+                    # The rewrite failed and the row is still on disk. Defer that one id,
+                    # not the session: the rows staged before the snapshot stay.
+                    review_queue.defer_record(record_id)
         s.entries,s.reverse,s.size=entries,reverse,size
         s.recent,s.recent_seq=list(recent),seq
 
