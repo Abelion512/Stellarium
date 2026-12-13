@@ -177,6 +177,24 @@ def test_session_roots_stay_bounded_to_the_directories_in_use():
     for i in range(200):
         g.tool_request("read_file", {"path": "/tmp/probe%d/file.txt" % i}, session_id="grow")
     assert len(s.roots) <= 32
-    assert "/tmp/probe199" in s.roots
-    text = "see /tmp/probe199/other.txt"
+    assert "/tmp/probe199/file.txt" in s.roots
+    text = "see /tmp/probe199/file.txt"
+    assert g.text(text, s) == text
+
+def test_a_named_file_does_not_expose_its_siblings():
+    """The file the call named is work material; the rest of its directory is not."""
+    g = Guard()
+    g.tool_request("read_file", {"path": "/home/someone/report.txt"}, session_id="sibling")
+    s = g.session("sibling")
+    named = "see /home/someone/report.txt"
+    assert g.text(named, s) == named
+    sibling = "see /home/someone/secret.txt now"
+    assert g.text(sibling, s) != sibling
+
+
+def test_a_named_directory_still_covers_the_files_under_it():
+    g = Guard()
+    g.tool_request("list_dir", {"directory": "/srv/work/hermes-agent"}, session_id="dir")
+    s = g.session("dir")
+    text = "wrote /srv/work/hermes-agent/agent/prompt.py today"
     assert g.text(text, s) == text
