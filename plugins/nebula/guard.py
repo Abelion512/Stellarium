@@ -41,6 +41,21 @@ def _work_roots():
     return {cwd} if cwd != os.sep else set()
 
 
+def _normalize_root(value):
+    """A root that can bound a path comparison, or None when it cannot.
+
+    ``/`` keeps its separator under ``rstrip(os.sep)`` as an empty string, and
+    ``startswith("" + os.sep)`` is true for every absolute path: one tool call naming the
+    filesystem root would otherwise stop masking paths for the rest of the session. Symlinks are
+    resolved first, so a root that points out of itself cannot widen the comparison either."""
+    try:
+        root = os.path.realpath(os.path.abspath(value))
+    except OSError:
+        return None
+    root = root.rstrip(os.sep)
+    return root or None
+
+
 def _learn_roots(s, args):
     """Record the directories one tool call names, in a path slot or inside a shell command. The
     model has already been pointed at them, so masking their paths back at it only blocks the
@@ -52,21 +67,27 @@ def _learn_roots(s, args):
     for value in named:
         if not value.startswith('/'):
             continue
-        target = os.path.abspath(value)
-        s.roots.add(target)
-        parent = os.path.dirname(target)
-        if parent and parent != os.sep:
-            s.roots.add(parent)
+        for candidate in (value, os.path.dirname(os.path.abspath(value))):
+            root = _normalize_root(candidate)
+            if root is not None:
+                s.roots.add(root)
 
 
 def _visible_path(path, roots):
     """True when *path* is a work path: absolute and under one of the session's roots. A
-    ``~``-relative, Windows or rootless path is never visible, so it stays masked."""
+    ``~``-relative, Windows or rootless path is never visible, so it stays masked. Both sides are
+    resolved through symlinks: a link inside a work root that points out of it is not work
+    material, and a root that normalizes to nothing bounds nothing."""
     if not roots or path.startswith('~') or re.match(r'[A-Za-z]:[\\/]', path):
         return False
-    target = os.path.abspath(path)
+    try:
+        target = os.path.realpath(os.path.abspath(path))
+    except OSError:
+        return False
     for root in roots:
-        root = os.path.abspath(root).rstrip(os.sep)
+        root = _normalize_root(root)
+        if root is None:
+            continue
         if target == root or target.startswith(root + os.sep):
             return True
     return False
