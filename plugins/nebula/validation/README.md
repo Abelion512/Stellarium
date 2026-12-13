@@ -11,4 +11,4 @@ Current result: 170 pass, 10 fail, 98 retired-target not run. Of the 10 failures
 
 Confirmed legacy exported helper defects (partial email and missed phone/unlabeled PII) were fixed with full-value patterns and permanent regressions. The active Guard already removed those canaries. Shape-correct synthetic credential controls are tested separately. This is not an all-green 278-suite claim, a native Shield-equivalence claim or end-to-end provider certification.
 
-Uploaded corpus and detailed outputs are kept outside the repository revision so synthetic key fixtures are not accidentally published. Run `python plugins/nebula/validation/run_matrix.py /path/to/abelion_security_test_cases.jsonl` with the matched Hermes environment.
+Uploaded corpus and detailed outputs are kept outside the repository revision so synthetic key fixtures are not accidentally published. Run `python plugins/nebula/validation/run_matrix.py ./abelion_security_test_cases.jsonl` from the directory containing the corpus (or pass `--output results.json`) with the matched Hermes environment.

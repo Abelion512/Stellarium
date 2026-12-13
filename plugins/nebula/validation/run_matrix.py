@@ -1,7 +1,10 @@
+import argparse
 import collections
 import copy
 import hashlib
 import json
+import os
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -25,13 +28,79 @@ def _resolve_input_path(raw_path: str) -> Path:
     return resolved
 
 
-def main() -> None:
-    if len(sys.argv) < 2:
-        print(f"Usage: {sys.argv[0]} <path-to-cases.jsonl>", file=sys.stderr)
+def _resolve_output_path(raw_path: str) -> Path:
+    base_dir = Path.cwd().resolve()
+    candidate = Path(raw_path)
+    if not candidate.is_absolute():
+        candidate = base_dir / candidate
+    resolved = candidate.resolve(strict=False)
+    if not resolved.is_relative_to(base_dir):
+        raise ValueError(f"Output path must be within {base_dir}")
+    if resolved.exists() and not resolved.is_file():
+        raise ValueError(f"Output path is not a file: {resolved}")
+    return resolved
+
+
+def _read_contained_bytes(raw_path: str) -> bytes:
+    resolved = _resolve_input_path(raw_path)
+    expected_stat = resolved.stat()
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(resolved, flags)
+    try:
+        actual_stat = os.fstat(fd)
+        if not stat.S_ISREG(actual_stat.st_mode):
+            raise ValueError(f"Input path is not a regular file: {resolved}")
+        if (actual_stat.st_dev, actual_stat.st_ino) != (expected_stat.st_dev, expected_stat.st_ino):
+            raise ValueError(f"Input path changed during open: {resolved}")
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            return handle.read()
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def _write_summary(payload: str, output_arg: str | None) -> str:
+    if output_arg is not None:
+        out_path = _resolve_output_path(output_arg)
+        out_path.write_text(payload, encoding="utf-8")
+        return str(out_path)
+
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            prefix="exact-matrix-results-",
+            suffix=".json",
+            delete=False,
+            encoding="utf-8",
+        ) as out_file:
+            tmp_path = out_file.name
+            out_file.write(payload)
+        return tmp_path
+    except Exception:
+        if tmp_path:
+            Path(tmp_path).unlink(missing_ok=True)
+        raise
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Run legacy Nebula validation matrix.")
+    parser.add_argument("input_path", help="Path to JSONL test cases within the current working directory.")
+    parser.add_argument(
+        "-o",
+        "--output",
+        default=None,
+        help="Optional output JSON path within the current working directory (defaults to a secure temp file).",
+    )
+    args = parser.parse_args(argv)
+
+    try:
+        raw_bytes = _read_contained_bytes(args.input_path)
+    except (OSError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
         sys.exit(2)
 
-    path = _resolve_input_path(sys.argv[1])
-    raw_bytes = path.read_bytes()
     rows = [json.loads(x) for x in raw_bytes.decode("utf-8").splitlines() if x.strip()]
     out = []
     for c in rows:
@@ -107,15 +176,8 @@ def main() -> None:
         },
         "rows": out,
     }
-    with tempfile.NamedTemporaryFile(
-        mode="w",
-        prefix="exact-matrix-results-",
-        suffix=".json",
-        delete=False,
-        encoding="utf-8",
-    ) as out_file:
-        out_file.write(json.dumps(summary, indent=2))
-        output_path = out_file.name
+    payload = json.dumps(summary, indent=2)
+    output_path = _write_summary(payload, args.output)
 
     print(f"Results written to {output_path}", file=sys.stderr)
     print(json.dumps({k: v for k, v in summary.items() if k != "rows"}, indent=2))
