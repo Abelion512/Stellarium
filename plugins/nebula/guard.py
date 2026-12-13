@@ -8,6 +8,7 @@ from __future__ import annotations
 # pylint: disable=protected-access
 import json
 import math
+import os
 import re
 import secrets
 import threading
@@ -24,6 +25,75 @@ PATH = re.compile(r'(?<![\w:/])(?:/(?!/)[A-Za-z0-9_.-]+/|~/|[A-Za-z]:\\)[^\s"\'<
 URL = re.compile(r'\b[a-z][a-z0-9+.-]{0,31}://[^\s<>"\']+',re.I)
 PEM = re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)')
 LABEL = re.compile(r'(?i)\b(?:username|user_name|email|phone|address|alamat|nik|ktp|npwp)\b')
+_PATH_ARG_KEYS = ('path', 'file_path', 'workdir', 'cwd', 'directory', 'dir')
+
+
+def _work_roots():
+    """Directories a session works in, as absolute paths. Seeded with the process working
+    directory and extended by every directory a tool call names (``_learn_roots``): a path under
+    one of them is work material the model must be able to read, a path outside them is not."""
+    try:
+        cwd = os.path.abspath(os.getcwd())
+    except OSError:
+        return set()
+    # A root of "/" would make every path a work path; that is a host misconfiguration, not a
+    # reason to stop masking paths at all.
+    return {cwd} if cwd != os.sep else set()
+
+
+def _learn_roots(s, args):
+    """Record the directories one tool call names, in a path slot or inside a shell command. The
+    model has already been pointed at them, so masking their paths back at it only blocks the
+    work it was asked to do (and re-masking a command it already ran makes it look unresolved)."""
+    named = [args[key] for key in _PATH_ARG_KEYS if isinstance(args.get(key), str)]
+    command = args.get('command')
+    if isinstance(command, str):
+        named += [match[0] for match in PATH.finditer(command)]
+    for value in named:
+        if not value.startswith('/'):
+            continue
+        target = os.path.abspath(value)
+        s.roots.add(target)
+        parent = os.path.dirname(target)
+        if parent and parent != os.sep:
+            s.roots.add(parent)
+
+
+def _visible_path(path, roots):
+    """True when *path* is a work path: absolute and under one of the session's roots. A
+    ``~``-relative, Windows or rootless path is never visible, so it stays masked."""
+    if not roots or path.startswith('~') or re.match(r'[A-Za-z]:[\\/]', path):
+        return False
+    target = os.path.abspath(path)
+    for root in roots:
+        root = os.path.abspath(root).rstrip(os.sep)
+        if target == root or target.startswith(root + os.sep):
+            return True
+    return False
+
+
+def _path_end(text, end):
+    """End of the span a path match ending at *end* covers: the match plus any whitespace-separated
+    continuation that still reads as path segments (``My Documents/plan.txt``), so a path with
+    spaces stays whole while ordinary text after a path is no longer swallowed to the newline."""
+    stop = text.find('\n', end)
+    stop = len(text) if stop < 0 else stop
+    last, pos = end, end
+    while True:
+        space = pos
+        while space < stop and text[space] in ' \t':
+            space += 1
+        token_end = space
+        while token_end < stop and text[token_end] not in ' \t':
+            token_end += 1
+        if token_end == space:
+            return last
+        token = text[space:token_end]
+        if '/' not in token and '\\' not in token:
+            return last
+        last = pos = token_end
+
+
 STRUCTURE = frozenset({'role','type','id','name','model','tool_call_id','call_id','mime_type','media_type','tool_choice','finish_reason','continuationToken'})
 VALUE_KEYS = {'default','example','examples','const','value'}
 AUTH_KEYS = frozenset({'authorization', 'proxy-authorization'})
@@ -75,6 +145,7 @@ class Session:
     reverse: dict = field(default_factory=dict)
     touched: float = field(default_factory=time.monotonic)
     size: int = 0
+    roots: set = field(default_factory=_work_roots)
 
 class Guard:
     """Bounded memory only. Expiry loses restoration, never forwards a forgotten map."""
@@ -124,7 +195,7 @@ class Guard:
     def _restore_session(s,snap):
         s.entries,s.reverse,s.size=snap
 
-    def spans(self,text):
+    def spans(self,text,s=None):
         if len(text)>131_072:return [(0,len(text),'SECRET')]
         spans=[]
         def add(a,b,kind):
@@ -224,19 +295,16 @@ class Guard:
         urls=[m.span() for m in URL.finditer(text)]
         if len(urls)>256:return [(0,len(text),'SECRET')]
         for m in PATH.finditer(text):
-            if not any(a<=m.start()<b for a,b in urls):
-                end=text.find('\n',m.end());end=len(text) if end<0 else end
-                tail=text[m.end():end]
-                # Recognizable prose/shell/diagnostic delimiters are not a spaced filename.
-                # Ambiguous unquoted whitespace paths remain withheld as one secret span.
-                prose = re.match(r"\s*(?:please\b|then\b|and\b|ok\b|&&|\|\||[,(;\"\')\]{}]|<HG:)",tail)
-                diagnostic=re.search(r':\d+(?::\d+)?(?::)?$',m[0])
-                if tail.strip() and not prose and not diagnostic:
-                    add(m.start(),end,'SECRET')
-                else:
-                    path_end=m.end()
-                    if diagnostic:path_end=m.start()+diagnostic.start()
-                    add(m.start(),path_end,'PATH')
+            if any(a<=m.start()<b for a,b in urls):continue
+            # A path under a session root is work material, not private: the model needs it to
+            # read the file it was pointed at, and a placeholder here is what made it paste
+            # tokens into terminal commands (blocked as an unresolved placeholder). Everything
+            # else is masked as ONE bounded span: the path plus a path-like continuation, never
+            # the rest of the line, so ordinary text after a path stays readable.
+            if s is not None and _visible_path(m[0],s.roots):continue
+            diagnostic=re.search(r':\d+(?::\d+)?(?::)?$',m[0])
+            path_end=m.start()+diagnostic.start() if diagnostic else _path_end(text,m.end())
+            add(m.start(),path_end,'PATH')
         # Merge overlapping detections, but do not merge adjacent independent values.
         merged=[]
         for a,b,k in sorted(spans):
@@ -281,7 +349,7 @@ class Guard:
         protected=[]
         for m in TOKEN.finditer(text): protected.append(m.span())
         scan=TOKEN.sub(lambda m:' '*len(m[0]) if m[0] in s.entries else m[0],text)
-        spans=self.spans(scan)
+        spans=self.spans(scan,s)
         if len(spans)>512:return MARKER
         clean=[]
         for a,b,k in sorted(spans,key=lambda t:(t[0],-(t[1]-t[0]))):
@@ -324,7 +392,7 @@ class Guard:
             if self.remaining<0:return MARKER
             if key in {'image_url','data','b64_json','file_data','audio','bytes','signature','thoughtSignature','encrypted_content'} or obj.startswith('data:'):return MARKER
             if key in STRUCTURE:
-                if self.spans(obj):return MARKER
+                if self.spans(obj,s):return MARKER
                 return obj
             # Credential headers are secrets even without a scheme or with a
             # reference-looking value. Required controls_changed denies header
@@ -357,7 +425,7 @@ class Guard:
                 elif obj and not cred._looks_like_reference(obj):return self.remember(s,obj,effective)
             return self.text(obj,s)
         if isinstance(obj,dict):
-            if any(not isinstance(k,str) or self.spans(k) or _invisible_sensitive_name(k) for k in obj):
+            if any(not isinstance(k,str) or self.spans(k,s) or _invisible_sensitive_name(k) for k in obj):
                 return MARKER
             if obj.get('type') in {'image_url','input_image','image','audio','input_audio','file','input_file'}:
                 return {'type':'text','text':'[GUARD_WITHHELD_MEDIA: cover sensitive content locally]'}
@@ -532,7 +600,7 @@ class Guard:
                 # Never restore into shell, URL, content, messages or unknown tools.
                 if not isinstance(tool_name,str) or not tool_name.strip() or not isinstance(args,dict):
                     return {'args':{'_guard_blocked':True}}
-                new=dict(args);v=new.get('path')
+                new=dict(args);_learn_roots(s,new);v=new.get('path')
                 if tool_name in {'read_file','write_file','patch','search_files'} and isinstance(v,str):
                     match=TOKEN.match(v)
                     if match and match[0] in s.entries and s.entries[match[0]].kind=='PATH':
