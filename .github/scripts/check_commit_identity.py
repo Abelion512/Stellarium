@@ -81,9 +81,11 @@ def checked_spec(spec):
 
 def commits(spec):
     """Yield (sha, parents, author email, committer email, message) for a range."""
+    # The range goes in on stdin, so it is never one of git's arguments and cannot be
+    # read as a flag whatever it contains.
     result = subprocess.run(['git', 'log', '--format=%H%x1f%P%x1f%ae%x1f%ce%x1f%B%x1e',
-                             checked_spec(spec), '--'],
-                            capture_output=True, text=True, check=False)
+                             '--stdin', '--'],
+                            input=checked_spec(spec), capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise SystemExit('cannot read commits for {0!r}: {1}'
                          .format(spec, result.stderr.strip()))
