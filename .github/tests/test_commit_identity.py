@@ -1,0 +1,158 @@
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / '.github/scripts/check_commit_identity.py'
+WORKFLOW = ROOT / '.github/workflows/pr-body-check.yml'
+
+# 4dc5719 on main, the commit that credited SaulRamos07: author is our own
+# address, and only the hand-written trailer carries the foreign account id.
+FIXTURE_MESSAGE = """docs(aero): fix pre-rename wording in aero source header (keep Intelligent UI name) (#75)
+
+* docs(aero): drop legacy Intelligence UI name from source header
+
+check_change_coverage requires a test change in the same diff for any
+plugins/aero/**.js change; the no-doc-needed label waives only docs.
+
+---------
+
+Co-authored-by: Abelion512 <212958100+Abelion512@users.noreply.github.com>
+"""
+
+
+def git(repo, *args, env=None):
+    merged = dict(os.environ)
+    merged.update(env or {})
+    return subprocess.run(['git', '-C', str(repo)] + list(args),
+                          capture_output=True, text=True, env=merged, check=True)
+
+
+def make_repo(tmp):
+    repo = Path(tmp)
+    git(repo, 'init', '-q', '-b', 'main')
+    git(repo, 'config', 'user.name', 'fixture')
+    git(repo, 'config', 'user.email', 'fixture@example.invalid')
+    return repo
+
+
+def commit(repo, message, author, committer=('GitHub', 'noreply@github.com')):
+    (repo / 'file.txt').write_text(message)
+    git(repo, 'add', 'file.txt')
+    git(repo, 'commit', '-q', '-m', message,
+        env={'GIT_AUTHOR_NAME': author[0], 'GIT_AUTHOR_EMAIL': author[1],
+             'GIT_COMMITTER_NAME': committer[0], 'GIT_COMMITTER_EMAIL': committer[1]})
+
+
+def run(repo, spec='HEAD'):
+    return subprocess.run([sys.executable, str(SCRIPT), spec],
+                          capture_output=True, text=True, cwd=str(repo))
+
+
+def one_commit(message, author, committer=('GitHub', 'noreply@github.com')):
+    tmp = tempfile.TemporaryDirectory()
+    repo = make_repo(tmp.name)
+    commit(repo, message, author, committer)
+    return tmp, repo, run(repo)
+
+
+class CommitIdentityTest(unittest.TestCase):
+    def test_the_saulramos_commit_fails(self):
+        tmp, _, result = one_commit(
+            FIXTURE_MESSAGE, ('Abelion512', 'agen.salva@gmail.com'))
+        with tmp:
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn('Co-authored-by', result.stdout)
+            self.assertIn('212958100+Abelion512@users.noreply.github.com', result.stdout)
+            self.assertIn("pairs account id 212958100 with login 'Abelion512'", result.stdout)
+            self.assertIn("'Abelion512' is account id 206803862", result.stdout)
+            self.assertIn('fix:', result.stdout)
+            self.assertIn('unverified commit identity', result.stdout)
+
+    def test_verified_trailer_passes(self):
+        message = FIXTURE_MESSAGE.replace('212958100', '206803862')
+        tmp, _, result = one_commit(message, ('Abelion512', 'agen.salva@gmail.com'))
+        with tmp:
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_unknown_noreply_account_fails(self):
+        tmp, _, result = one_commit(
+            'feat: something\n', ('someone', '999999999+someone@users.noreply.github.com'))
+        with tmp:
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('not a verified identity', result.stdout)
+
+    def test_id_and_login_must_match(self):
+        tmp, _, result = one_commit(
+            'feat: something\n', ('belbelion', '212958100+belbelion@users.noreply.github.com'))
+        with tmp:
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("but 'belbelion' is account id 357614755", result.stdout)
+
+    def test_committer_is_checked_too(self):
+        tmp, _, result = one_commit(
+            'feat: something\n', ('Abelion512', 'agen.salva@gmail.com'),
+            ('Abelion512', '212958100+Abelion512@users.noreply.github.com'))
+        with tmp:
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('committer', result.stdout)
+
+    def test_verified_bots_and_login_only_form_pass(self):
+        for author, committer in (
+                (('dependabot[bot]', '49699333+dependabot[bot]@users.noreply.github.com'),
+                 ('GitHub', 'noreply@github.com')),
+                (('Abelion512', 'Abelion512@users.noreply.github.com'),
+                 ('Abelion512', 'abelion512@users.noreply.github.com')),
+                (('stronsium[bot]', '353707643+stronsium[bot]@users.noreply.github.com'),
+                 ('github-actions[bot]', '41898282+github-actions[bot]@users.noreply.github.com')),
+                (('kiloconnect[bot]', '280893899+kiloconnect[bot]@users.noreply.github.com'),
+                 ('GitHub', 'noreply@github.com'))):
+            with self.subTest(author=author):
+                tmp, _, result = one_commit('chore: bump\n', author, committer)
+                with tmp:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_plain_addresses_are_out_of_scope(self):
+        tmp, _, result = one_commit(
+            'feat: initial release\n', ('Abelion (via Abelink)', 'abelion@example.com'),
+            ('Abelion (via Abelink)', 'abelion@example.com'))
+        with tmp:
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_workflow_wires_the_check(self):
+        workflow = WORKFLOW.read_text()
+        self.assertIn('fetch-depth: 0', workflow)
+        self.assertIn('PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}', workflow)
+        self.assertIn('PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}', workflow)
+        self.assertIn('run: python .github/scripts/check_commit_identity.py', workflow)
+        self.assertIn('-p test_commit_identity.py', workflow)
+
+
+def has_commit(sha):
+    probe = subprocess.run(['git', '-C', str(ROOT), 'cat-file', '-e', sha + '^{commit}'],
+                           capture_output=True)
+    return probe.returncode == 0
+
+
+class RealHistoryTest(unittest.TestCase):
+    """The same fixtures, read from this repository's own history when it is present."""
+
+    @unittest.skipUnless(has_commit('4dc5719eb978a07a205e013c7083b20295df2553'),
+                         'history not fetched (needs fetch-depth: 0)')
+    def test_4dc5719_is_red(self):
+        result = run(ROOT, '4dc5719eb978a07a205e013c7083b20295df2553^..4dc5719eb978a07a205e013c7083b20295df2553')
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('212958100+Abelion512@users.noreply.github.com', result.stdout)
+
+    @unittest.skipUnless(has_commit('8706d93f497d9b64105ae8074efc4d1d52ac43f0'),
+                         'history not fetched (needs fetch-depth: 0)')
+    def test_a_clean_commit_is_green(self):
+        result = run(ROOT, '8706d93f497d9b64105ae8074efc4d1d52ac43f0^..8706d93f497d9b64105ae8074efc4d1d52ac43f0')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()
