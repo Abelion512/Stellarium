@@ -10,6 +10,12 @@ this repo. Check the pair, never the id or the login alone.
 Every author, committer and Co-authored-by trailer in the range must be either a
 non-noreply address or a (id, login) pair from ALLOWED. An unknown pair fails on
 purpose: it means an identity nobody has verified yet.
+
+Trailers are read on single-parent commits only. A merge commit's message is
+written by whoever merged, and when GitHub merges a branch it copies the
+Co-authored-by trailers of the merged commits into it, so a merge can quote an
+address its own author never chose. The commit that trailer belongs to is
+checked where it lives.
 """
 import os
 import re
@@ -58,8 +64,8 @@ def identity_problem(email):
 
 
 def commits(spec):
-    """Yield (sha, author email, committer email, message) for a git revision range."""
-    result = subprocess.run(['git', 'log', '--format=%H%x1f%ae%x1f%ce%x1f%B%x1e', spec],
+    """Yield (sha, parents, author email, committer email, message) for a range."""
+    result = subprocess.run(['git', 'log', '--format=%H%x1f%P%x1f%ae%x1f%ce%x1f%B%x1e', spec],
                             capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise SystemExit('cannot read commits for {0!r}: {1}'
@@ -67,16 +73,18 @@ def commits(spec):
     for record in result.stdout.split('\x1e'):
         if not record.strip():
             continue
-        sha, author, committer, message = record.split('\x1f', 3)
-        yield sha.strip(), author.strip(), committer.strip(), message
+        sha, parents, author, committer, message = record.split('\x1f', 4)
+        yield (sha.strip(), parents.split(), author.strip(), committer.strip(), message)
 
 
 def violations(history):
-    for sha, author, committer, message in history:
+    for sha, parents, author, committer, message in history:
         for role, email in (('author', author), ('committer', committer)):
             problem = identity_problem(email)
             if problem:
                 yield sha, role, email, problem
+        if len(parents) > 1:
+            continue
         for trailer in CO_AUTHOR.finditer(message):
             email = trailer.group('email')
             problem = identity_problem(email)
