@@ -1,76 +1,127 @@
-"""A session's work paths stay readable; every other path stays masked, and no wider than the path.
+"""Work paths reach the model; everything else stays masked.
 
-The guard masks filesystem paths so the model never repeats a private location. A path the model
-was just pointed at is work material: masking it back made the model paste a placeholder into a
-terminal command, which the guard then blocked as an unresolved placeholder. These tests hold both
-sides of that line, and hold the line's width: the mask covers the path, never the rest of the line.
+A repo or workspace path is not a private value: the model has to read it to do the work, and a
+placeholder there is what made a session paste tokens into terminal commands and get blocked as
+"Privacy placeholder unresolved". Paths outside the session's work roots, and secrets, stay
+masked, and a masked path no longer swallows the rest of its line.
 """
 import os
 
 import pytest
 
-from nebula.guard import TOKEN, Guard
+from nebula.guard import Guard, TOKEN
+
+ROOT = "/srv/work/hermes-agent"
 
 
-def _masked(text):
-    return TOKEN.search(text) is not None
+def _session(roots=(ROOT,)):
+    g = Guard()
+    s = g.session("paths")
+    if hasattr(s, "roots"):  # base has no work-root notion: the path assertions then fail on masking
+        s.roots = set(roots)
+    return g, s
 
 
-def test_a_path_under_the_working_directory_is_not_masked():
-    g = Guard(); s = g.session('a')
-    path = os.path.join(os.getcwd(), 'notes', 'plan.txt')
-    assert g.text(path, s) == path
+def test_relative_path_reaches_the_model_unchanged():
+    g, s = _session()
+    text = "see agent/prompt.py and hermes_cli/verify_cmd.py:12 for the hook"
+    assert g.text(text, s) == text
 
 
-def test_a_path_outside_the_work_roots_stays_masked():
-    g = Guard(); s = g.session('a')
-    out = g.text('/etc/shadow', s)
-    assert '/etc/shadow' not in out
-    assert _masked(out)
+def test_work_root_path_reaches_the_model_unchanged():
+    g, s = _session()
+    text = "-rw-r--r-- 1 root root 1234 Dec 13 16:00 " + ROOT + "/agent/prompt.py 518 lines"
+    assert g.text(text, s) == text
 
 
-def test_the_mask_stops_at_the_path_not_the_end_of_the_line():
-    g = Guard(); s = g.session('a')
-    out = g.text('/etc/passwd and then please continue', s)
-    assert '/etc/passwd' not in out
-    assert out.endswith(' and then please continue')
+def test_path_outside_work_roots_stays_masked():
+    g, s = _session()
+    out = g.text("key material at /home/someone/.ssh/id_rsa today", s)
+    assert "/home/someone" not in out and ".ssh/id_rsa" not in out
+    token = TOKEN.search(out)[0]
+    assert g.sessions["paths"].entries[token].kind == "PATH"
 
 
-def test_a_spaced_path_is_masked_whole():
-    g = Guard(); s = g.session('a')
-    out = g.text('/srv/private/My Documents/plan.txt then continue', s)
-    assert '/srv/private' not in out
-    assert 'My Documents' not in out
-    assert out.endswith(' then continue')
+def test_masked_path_does_not_swallow_the_rest_of_its_line():
+    g, s = _session()
+    out = g.text("wrote /var/log/other/run.log 518 lines to agent/prompt.py", s)
+    assert "518 lines to agent/prompt.py" in out
+    assert "/var/log/other/run.log" not in out
 
 
-def test_a_tool_call_teaches_the_directory_it_names(tmp_path):
-    g = Guard(); s = g.session('a')
-    target = str(tmp_path / 'plan.txt')
-    assert _masked(g.text(target, s)), 'a path the model was not pointed at is still private'
-    g.tool_request('read_file', {'path': target}, session_id='a')
+def test_path_with_spaces_stays_one_masked_span():
+    g, s = _session()
+    out = g.text("open /home/someone/My Documents/plan.txt please", s)
+    assert "Documents/plan.txt" not in out and "plan.txt" not in out
+    assert "please" in out
+
+
+def test_secret_after_a_work_path_stays_masked():
+    g, s = _session()
+    out = g.text(ROOT + "/agent/prompt.py API_KEY=sk-abcdef1234567890", s)
+    assert ROOT + "/agent/prompt.py" in out
+    assert "sk-abcdef1234567890" not in out
+
+
+def test_file_tool_slot_teaches_the_session_its_work_root():
+    g = Guard()
+    g.tool_request("read_file", {"path": ROOT + "/agent/prompt.py"}, session_id="learn")
+    text = "1 from __future__ import annotations  # " + ROOT + "/agent/prompt.py"
+    assert g.text(text, g.session("learn")) == text
+
+
+def test_terminal_command_path_is_not_re_masked_into_an_unresolved_placeholder():
+    g = Guard()
+    command = "wc -l " + ROOT + "/hermes_cli/verify_cmd.py"
+    g.tool_request("terminal", {"command": command}, session_id="cmd")
+    assert g.text(command, g.session("cmd")) == command
+    assert g.pre_tool({"command": command}) is None
+
+
+def test_masked_path_still_restores_into_a_file_tool_slot():
+    g = Guard()
+    s = g.session("restore")
+    out = g.text("open /home/someone/report.txt", s)
+    token = TOKEN.search(out)[0]
+    restored = g.tool_request("read_file", {"path": token}, session_id="restore")["args"]["path"]
+    assert restored == "/home/someone/report.txt"
+    assert g.pre_tool({"command": "cat " + token})["action"] == "block"
+
+
+def test_process_working_directory_is_a_work_root():
+    g = Guard()
+    s = g.session("cwd")
+    assert os.path.abspath(os.getcwd()) in s.roots
+    probe = os.path.join(os.getcwd(), "agent", "prompt.py")
+    assert g.text(probe, s) == probe
+
+def test_a_path_masked_before_its_root_was_learned_reads_back_whole():
+    """The common order: the path shows up in output, then a tool call names its directory.
+
+    The second pass in guard.text() re-masks every remembered value, so a PATH remembered before
+    the root was learned used to stay a placeholder forever, which is the loop this rule breaks.
+    """
+    g = Guard()
+    s = g.session("late-root")
+    target = "/srv/work/late/plan.txt"
+    assert TOKEN.search(g.text(target, s)) is not None
+    g.tool_request("read_file", {"path": target}, session_id="late-root")
     assert g.text(target, s) == target
 
 
-def test_a_shell_command_teaches_the_directory_it_names(tmp_path):
-    g = Guard(); s = g.session('a')
-    g.tool_request('terminal', {'command': f'ls {tmp_path}/logs'}, session_id='a')
-    assert g.text(f'{tmp_path}/logs/app.log', s) == f'{tmp_path}/logs/app.log'
+def test_a_learned_root_does_not_open_its_siblings():
+    g = Guard()
+    s = g.session("sibling")
+    g.tool_request("read_file", {"path": "/srv/work/team/plan.txt"}, session_id="sibling")
+    out = g.text("/srv/work/other/notes.txt", s)
+    assert "other" not in out
+    assert TOKEN.search(out) is not None
 
 
-@pytest.mark.parametrize('path', ['~/secrets/key.pem', 'C:\\Users\\abel\\secret.txt'])
+@pytest.mark.parametrize("path", ["~/secrets/key.pem", "C:\\Users\\abel\\secret.txt"])
 def test_a_home_relative_or_windows_path_is_never_a_work_path(path):
-    g = Guard(); s = g.session('a')
+    g = Guard()
+    s = g.session("home")
     out = g.text(path, s)
     assert path not in out
-    assert _masked(out)
-
-
-def test_a_learned_root_does_not_open_its_siblings(tmp_path):
-    g = Guard(); s = g.session('a')
-    work = tmp_path / 'work'
-    g.tool_request('read_file', {'path': str(work / 'plan.txt')}, session_id='a')
-    sibling = str(tmp_path / 'private' / 'notes.txt')
-    out = g.text(sibling, s)
-    assert 'private' not in out
-    assert _masked(out)
+    assert TOKEN.search(out) is not None
