@@ -35,6 +35,7 @@ import fcntl
 import hashlib
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -203,7 +204,7 @@ def _position(row: dict, fallback: int) -> float:
         value = float(row.get("pos", fallback))
     except (TypeError, ValueError):
         return float(fallback)
-    return value if value == value and abs(value) != float("inf") else float(fallback)
+    return value if math.isfinite(value) else float(fallback)
 
 
 def _size(path: Path) -> int:
