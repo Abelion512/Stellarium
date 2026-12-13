@@ -39,9 +39,9 @@ def make_repo(tmp):
     return repo
 
 
-def commit(repo, message, author, committer=('GitHub', 'noreply@github.com')):
-    (repo / 'file.txt').write_text(message)
-    git(repo, 'add', 'file.txt')
+def commit(repo, message, author, committer=('GitHub', 'noreply@github.com'), path='file.txt'):
+    (repo / path).write_text(message)
+    git(repo, 'add', path)
     git(repo, 'commit', '-q', '-m', message,
         env={'GIT_AUTHOR_NAME': author[0], 'GIT_AUTHOR_EMAIL': author[1],
              'GIT_COMMITTER_NAME': committer[0], 'GIT_COMMITTER_EMAIL': committer[1]})
@@ -114,6 +114,27 @@ class CommitIdentityTest(unittest.TestCase):
                 tmp, _, result = one_commit('chore: bump\n', author, committer)
                 with tmp:
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_merge_commit_quoting_a_bad_trailer_passes(self):
+        tmp = tempfile.TemporaryDirectory()
+        with tmp:
+            repo = make_repo(tmp.name)
+            commit(repo, 'feat: base\n', ('Abelion512', 'agen.salva@gmail.com'))
+            git(repo, 'checkout', '-q', '-b', 'side')
+            commit(repo, 'feat: side\n', ('Abelion512', 'agen.salva@gmail.com'), path='side.txt')
+            git(repo, 'checkout', '-q', 'main')
+            commit(repo, 'feat: main\n', ('Abelion512', 'agen.salva@gmail.com'), path='main.txt')
+            # What GitHub writes when it merges a branch: the merged commits'
+            # co-author trailers are copied into the merge message.
+            git(repo, 'merge', '-q', '--no-ff', 'side', '-m',
+                'Merge branch side\n\n' + FIXTURE_MESSAGE.strip().splitlines()[-1])
+            result = run(repo, 'HEAD^..HEAD')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            # The same trailer on a single-parent commit still fails.
+            commit(repo, FIXTURE_MESSAGE, ('Abelion512', 'agen.salva@gmail.com'), path='bad.txt')
+            bad = run(repo, 'HEAD^..HEAD')
+            self.assertEqual(bad.returncode, 1)
+            self.assertIn('Co-authored-by', bad.stdout)
 
     def test_plain_addresses_are_out_of_scope(self):
         tmp, _, result = one_commit(
