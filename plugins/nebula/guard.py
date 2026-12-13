@@ -124,10 +124,19 @@ def _visible_path(path, roots):
     return False
 
 
+def _looks_like_file(segment):
+    """A final path segment that carries a plausible extension: ``plan.txt``, not ``My`` or ``v1``."""
+    if '.' not in segment:
+        return False
+    ext = segment.rsplit('.', 1)[1]
+    return 2 <= len(ext) <= 5 and ext.isalnum()
+
+
 def _path_end(text, end):
-    """End of the span a path match ending at *end* covers: the match plus any whitespace-separated
-    continuation that still reads as path segments (``My Documents/plan.txt``), so a path with
-    spaces stays whole while ordinary text after a path is no longer swallowed to the newline."""
+    """End of the span a path match ending at *end* covers: the match plus the continuation that
+    still reads as part of the same path (``My Documents/plan.txt``), so a path with spaces stays
+    whole. A span that already ends at a file stops there, and a URL after a path is never part of
+    it, so ``and/or``, ``12/13`` and ``https://...`` stay with the model."""
     stop = text.find('\n', end)
     stop = len(text) if stop < 0 else stop
     last, pos = end, end
@@ -141,9 +150,14 @@ def _path_end(text, end):
         if token_end == space:
             return last
         token = text[space:token_end]
-        if '/' not in token and '\\' not in token:
+        if URL.match(token):
             return last
-        last = pos = token_end
+        if _looks_like_file(text[:pos].rsplit('/', 1)[-1]):
+            return last
+        if '/' in token or '\\' in token or _looks_like_file(token):
+            last = pos = token_end
+            continue
+        return last
 
 
 STRUCTURE = frozenset({'role','type','id','name','model','tool_call_id','call_id','mime_type','media_type','tool_choice','finish_reason','continuationToken'})
