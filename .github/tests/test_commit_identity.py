@@ -9,6 +9,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / '.github/scripts/check_commit_identity.py'
 WORKFLOW = ROOT / '.github/workflows/pr-body-check.yml'
 
+sys.path.insert(0, str(SCRIPT.parent))
+from check_commit_identity import checked_spec  # noqa: E402  (needs the path above)
+
 # 4dc5719 on main, the commit that credited SaulRamos07: author is our own
 # address, and only the hand-written trailer carries the foreign account id.
 FIXTURE_MESSAGE = """docs(aero): fix pre-rename wording in aero source header (keep Intelligent UI name) (#75)
@@ -161,19 +164,45 @@ def has_commit(sha):
 class RealHistoryTest(unittest.TestCase):
     """The same fixtures, read from this repository's own history when it is present."""
 
-    @unittest.skipUnless(has_commit('4dc5719eb978a07a205e013c7083b20295df2553'),
+    @unittest.skipUnless(has_commit('4dc5719'),
                          'history not fetched (needs fetch-depth: 0)')
     def test_4dc5719_is_red(self):
-        result = run(ROOT, '4dc5719eb978a07a205e013c7083b20295df2553^..4dc5719eb978a07a205e013c7083b20295df2553')
+        result = run(ROOT, '4dc5719^..4dc5719')
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('212958100+Abelion512@users.noreply.github.com', result.stdout)
 
-    @unittest.skipUnless(has_commit('8706d93f497d9b64105ae8074efc4d1d52ac43f0'),
+    @unittest.skipUnless(has_commit('8706d93'),
                          'history not fetched (needs fetch-depth: 0)')
     def test_a_clean_commit_is_green(self):
-        result = run(ROOT, '8706d93f497d9b64105ae8074efc4d1d52ac43f0^..8706d93f497d9b64105ae8074efc4d1d52ac43f0')
+        result = run(ROOT, '8706d93^..8706d93')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SpecRefusalTest(unittest.TestCase):
+    """A revision is a sha or HEAD; anything else is refused, never handed to git."""
+
+    def test_option_shaped_spec_is_refused(self):
+        repo = tempfile.TemporaryDirectory()
+        try:
+            result = run(repo.name, '--output=/tmp/x')
+        finally:
+            repo.cleanup()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('not a commit or a range of commits', result.stdout + result.stderr)
+
+    def test_path_shaped_spec_is_refused(self):
+        repo = tempfile.TemporaryDirectory()
+        try:
+            result = run(repo.name, 'HEAD:../../etc')
+        finally:
+            repo.cleanup()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('not a commit or a range of commits', result.stdout + result.stderr)
+
+    def test_head_and_a_short_sha_are_accepted(self):
+        self.assertEqual(checked_spec('HEAD'), 'HEAD')
+        self.assertEqual(checked_spec('4dc5719..4dc5719'), '4dc5719..4dc5719')

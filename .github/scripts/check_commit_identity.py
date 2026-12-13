@@ -63,9 +63,26 @@ def identity_problem(email):
     return 'account id {0} with login {1!r} is not a verified identity'.format(account_id, shown)
 
 
+REVISION = re.compile(r'^(?:[0-9a-f]{4,40}|HEAD)(?:\^\d?|~\d{1,3})?$', re.IGNORECASE)
+
+
+def checked_spec(spec):
+    """The range, or a refusal: a revision is a sha or HEAD, never an option.
+
+    The spec reaches git as an argument, so a value that starts with a dash could
+    be read as one of git's own flags. Accepting only shas and HEAD, and closing
+    the revision list with ``--``, keeps it a revision.
+    """
+    parts = spec.split('..')
+    if len(parts) > 2 or not all(REVISION.fullmatch(part) for part in parts):
+        raise SystemExit('not a commit or a range of commits: {0!r}'.format(spec))
+    return spec
+
+
 def commits(spec):
     """Yield (sha, parents, author email, committer email, message) for a range."""
-    result = subprocess.run(['git', 'log', '--format=%H%x1f%P%x1f%ae%x1f%ce%x1f%B%x1e', spec],
+    result = subprocess.run(['git', 'log', '--format=%H%x1f%P%x1f%ae%x1f%ce%x1f%B%x1e',
+                             checked_spec(spec), '--'],
                             capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise SystemExit('cannot read commits for {0!r}: {1}'
