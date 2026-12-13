@@ -56,6 +56,35 @@ def _normalize_root(value):
     return root or None
 
 
+_MAX_ROOTS = 32
+
+
+def _remember_root(s, root):
+    """Record one work root, keeping the set bounded to the directories the session uses now.
+
+    Every path a call named used to stay a root for the life of the session: 200 calls left 401
+    entries, and each one widened what the model could read for the rest of the run. The set now
+    holds the most recent ``_MAX_ROOTS`` roots and drops the oldest, so it describes the session's
+    current work rather than every path that ever passed through it. The directories the session
+    started with are never evicted."""
+    order = s.root_order
+    if not order:
+        order.extend(sorted(s.roots))
+    if root in s.roots:
+        if root in order:
+            order.remove(root)
+        order.append(root)
+        return
+    seed = _work_roots()
+    s.roots.add(root)
+    order.append(root)
+    while len(s.roots) > _MAX_ROOTS and order:
+        oldest = order.pop(0)
+        if oldest in seed:
+            continue
+        s.roots.discard(oldest)
+
+
 def _learn_roots(s, args):
     """Record the directories one tool call names, in a path slot or inside a shell command. The
     model has already been pointed at them, so masking their paths back at it only blocks the
@@ -70,7 +99,7 @@ def _learn_roots(s, args):
         for candidate in (value, os.path.dirname(os.path.abspath(value))):
             root = _normalize_root(candidate)
             if root is not None:
-                s.roots.add(root)
+                _remember_root(s, root)
 
 
 def _visible_path(path, roots):
@@ -167,6 +196,7 @@ class Session:
     touched: float = field(default_factory=time.monotonic)
     size: int = 0
     roots: set = field(default_factory=_work_roots)
+    root_order: list = field(default_factory=list)
 
 class Guard:
     """Bounded memory only. Expiry loses restoration, never forwards a forgotten map."""
