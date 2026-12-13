@@ -369,6 +369,12 @@ class Guard:
         if len(entries)*len(text)>32_000_000:return MARKER
         for entry in entries:
             if len(entry.value)<4 and entry.kind!='SECRET':continue
+            # A PATH this session now works in is work material, not private: masking it back
+            # would put the placeholder in front of the model for a file it was just pointed at,
+            # which is the loop this rule exists to break. Only PATH is exempt, and only while the
+            # value is still under a learned root; a SECRET, PII or cookie value is re-masked here
+            # whatever else the session has learned.
+            if entry.kind=='PATH' and _visible_path(entry.value,s.roots):continue
             start=0
             while entry.value and (i:=text.find(entry.value,start))>=0:
                 end=i+len(entry.value)
