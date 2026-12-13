@@ -171,6 +171,17 @@ load();
 """
 
 
+def json_body(payload: dict) -> str:
+    """JSON for the wire with the characters that can open a tag escaped.
+
+    ``json.dumps`` leaves ``<``, ``>`` and ``&`` as they are, and a queued span can
+    contain them. Escaping them keeps the payload valid JSON for ``JSON.parse``
+    while making it impossible for a response to be read as markup.
+    """
+    return (json.dumps(payload, ensure_ascii=False)
+            .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
+
+
 def _card(row: dict) -> dict:
     ttl = review_queue.ttl_seconds()
     age = review_queue._age(row)  # pylint: disable=protected-access
@@ -238,6 +249,12 @@ class _Handler(http_server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        # A queued span is whatever the guard caught, so it can contain markup. The page
+        # renders it with textContent and the API answers JSON; these headers keep a
+        # mis-sniffing browser from ever treating either as HTML.
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
         self.wfile.write(data)
 
@@ -246,9 +263,9 @@ class _Handler(http_server.BaseHTTPRequestHandler):
         if path == "/":
             self._send(200, PAGE, "text/html")
         elif path == "/api/cards":
-            self._send(200, json.dumps({"cards": cards(), "can_undo": _undo_depth()}))
+            self._send(200, json_body({"cards": cards(), "can_undo": _undo_depth()}))
         else:
-            self._send(404, json.dumps({"error": "not found"}))
+            self._send(404, json_body({"error": "not found"}))
 
     def do_POST(self) -> None:  # noqa: N802 - http.server naming
         path = urlparse(self.path).path
@@ -258,16 +275,16 @@ class _Handler(http_server.BaseHTTPRequestHandler):
             if not isinstance(payload, dict):
                 raise ValueError("payload")
         except (ValueError, TypeError):
-            self._send(400, json.dumps({"error": "bad payload"}))
+            self._send(400, json_body({"error": "bad payload"}))
             return
         if path == "/api/verdict":
             ok = verdict(str(payload.get("id", "")), str(payload.get("verdict", "")))
-            self._send(200 if ok else 409, json.dumps({"ok": ok, "remaining": len(cards())}))
+            self._send(200 if ok else 409, json_body({"ok": ok, "remaining": len(cards())}))
         elif path == "/api/undo":
             ok = undo()
-            self._send(200 if ok else 409, json.dumps({"ok": ok, "remaining": len(cards())}))
+            self._send(200 if ok else 409, json_body({"ok": ok, "remaining": len(cards())}))
         else:
-            self._send(404, json.dumps({"error": "not found"}))
+            self._send(404, json_body({"error": "not found"}))
 
 
 def make_server(host: str = "127.0.0.1", port: int | None = None) -> http_server.HTTPServer:

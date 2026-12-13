@@ -109,3 +109,22 @@ def test_unknown_verdict_and_unknown_id_are_refused(base):
 
 def test_undo_with_nothing_to_undo_is_refused(base):
     assert _post(base + '/api/undo', {})[0] == 409
+
+
+def test_json_body_cannot_open_a_tag():
+    payload = {"span": "</script><img src=x onerror=alert(1)>", "amp": "a&b"}
+    raw = review_ui.json_body(payload)
+    assert "<" not in raw and ">" not in raw
+    assert "&" not in raw
+    assert json.loads(raw) == payload
+
+
+def test_responses_are_not_sniffable(base):
+    request = urllib.request.Request(base + "/", headers={"Accept": "text/html"})
+    with urllib.request.urlopen(request, timeout=5) as response:
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
+        assert response.headers["X-Frame-Options"] == "DENY"
+    request = urllib.request.Request(base + "/api/cards")
+    with urllib.request.urlopen(request, timeout=5) as response:
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
+        assert "<" not in response.read().decode("utf-8")
