@@ -96,10 +96,12 @@ def _learn_roots(s, args):
     for value in named:
         if not value.startswith('/'):
             continue
-        for candidate in (value, os.path.dirname(os.path.abspath(value))):
-            root = _normalize_root(candidate)
-            if root is not None:
-                _remember_root(s, root)
+        # The path the call named, and nothing else. Recording its parent made one named file
+        # expose every sibling in its directory; a named directory still covers its contents
+        # because the prefix check below matches paths under a root.
+        root = _normalize_root(value)
+        if root is not None:
+            _remember_root(s, root)
 
 
 def _visible_path(path, roots):
