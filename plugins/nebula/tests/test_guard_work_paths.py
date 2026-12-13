@@ -198,3 +198,26 @@ def test_a_named_directory_still_covers_the_files_under_it():
     s = g.session("dir")
     text = "wrote /srv/work/hermes-agent/agent/prompt.py today"
     assert g.text(text, s) == text
+
+def test_filename_after_a_space_stays_in_the_masked_span():
+    g = Guard()
+    s = g.session("suffix")
+    out = g.text("open /home/someone/My File.txt please", s)
+    assert "File.txt" not in out
+    assert "please" in out
+
+
+def test_slash_bearing_prose_after_a_path_reaches_the_model():
+    g = Guard()
+    s = g.session("prose")
+    out = g.text("at /home/someone/a.txt and/or 12/13 read/write done", s)
+    assert "and/or" in out and "12/13" in out and "read/write" in out
+    assert "/home/someone/a.txt" not in out
+
+
+def test_a_url_after_a_path_reaches_the_model():
+    g = Guard()
+    s = g.session("url")
+    out = g.text("at /home/someone/a.txt https://example.com/x?y=1 done", s)
+    assert "https://example.com/x?y=1" in out
+    assert "/home/someone/a.txt" not in out
