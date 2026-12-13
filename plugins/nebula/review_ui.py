@@ -18,6 +18,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import time
 from collections import deque
 from http import server as http_server
 from urllib.parse import urlparse
@@ -25,6 +26,9 @@ from urllib.parse import urlparse
 from . import review_queue
 
 MAX_UNDO = 10
+MAX_BODY = 65536
+UNDO_WINDOW_SECONDS = 600
+SOCKET_TIMEOUT_SECONDS = 30
 ENV_PORT = "NEBULA_REVIEW_PORT"
 DEFAULT_PORT = 8765
 VERDICTS = ("safe", "redact")
@@ -97,7 +101,7 @@ telegram_token:'telegram token',discord_token:'discord token',pem_private_key:'p
 native_prefix:'host prefix',secret_blob:'secret blob',url_userinfo:'url userinfo',oversize_text:'oversize text'};
 const el=id=>document.getElementById(id);
 const txt=s=>String(s==null?'':s).replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
-let cards=[],idx=0,busy=false;
+let cards=[],idx=0,busy=false,canUndo=false;
 function show(){
   const c=cards[idx];
   if(!c){el('card').hidden=true;el('empty').hidden=false;el('count').textContent='';el('left').disabled=el('right').disabled=true;return;}
@@ -107,18 +111,26 @@ function show(){
   el('ctx').textContent=txt(c.context)||'(no context line)';
   el('kind').textContent=txt(c.kind)||'?';
   el('field').textContent=c.field?('field: '+txt(c.field)):'no field name';
-  el('ttl').textContent=c.expires_in_hours>0?('expires in '+c.expires_in_hours+'h'):'expired';
+  el('ttl').textContent=c.ttl_seconds?(c.expires_in_minutes>0?('expires in '+(c.expires_in_minutes>=120?Math.round(c.expires_in_minutes/60)+'h':c.expires_in_minutes+'m')):'expired'):'no expiry';
   el('guess').textContent='guess: '+(GUESS[c.rule]||c.rule||'unknown');
   el('count').textContent=(idx+1)+' / '+cards.length;
   el('left').disabled=el('right').disabled=false;
-  el('undo').disabled=!c.can_undo && idx===0;
+  el('undo').disabled=!canUndo;
   el('card').style.transform='';
   el('badge-yes').style.opacity=0;el('badge-no').style.opacity=0;
 }
 async function load(){
-  const r=await fetch('/api/cards',{cache:'no-store'});
-  const d=await r.json();
-  cards=d.cards||[];idx=0;show();
+  try{
+    const r=await fetch('/api/cards',{cache:'no-store'});
+    if(!r.ok)throw new Error('load failed');
+    const d=await r.json();
+    cards=d.cards||[];canUndo=!!d.can_undo;idx=0;show();
+  }catch(e){
+    cards=[];canUndo=false;
+    el('card').hidden=true;el('empty').hidden=false;
+    el('empty').textContent='Could not load the queue. Check that the server is running, then reload.';
+    el('left').disabled=el('right').disabled=true;el('undo').disabled=true;el('count').textContent='';
+  }
 }
 async function send(verdict){
   const c=cards[idx];
@@ -128,7 +140,7 @@ async function send(verdict){
     const r=await fetch('/api/verdict',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({id:c.id,verdict:verdict})});
     if(!r.ok)throw new Error('verdict failed');
-    idx++;show();
+    idx++;canUndo=true;show();
     el('undo').disabled=false;
   }catch(e){el('ctx').textContent='Could not save that verdict. Try again.';}
   busy=false;
@@ -197,7 +209,7 @@ def json_body(payload: dict) -> str:
 def _card(row: dict) -> dict:
     ttl = review_queue.ttl_seconds()
     age = review_queue._age(row)  # pylint: disable=protected-access
-    left = int((ttl - age) // 3600) if ttl else 0
+    left = max(0.0, ttl - age) if ttl else 0.0
     return {
         "id": wire(row.get("id", "")),
         "rule": wire(row.get("rule", "")),
@@ -207,7 +219,10 @@ def _card(row: dict) -> dict:
         "field": wire(row.get("field", "")),
         "ts": wire(row.get("ts", "")),
         "age_hours": round(age / 3600, 1),
-        "expires_in_hours": max(0, left),
+        "ttl_seconds": ttl,
+        # Rounded up: a record with 40 minutes left must not read as expired.
+        "expires_in_minutes": int(-(-left // 60)) if ttl else 0,
+        "expires_in_hours": round(left / 3600, 1) if ttl else 0,
     }
 
 
@@ -229,18 +244,37 @@ def verdict(record_id: str, value: str) -> bool:
             return False
         kept = dict(row)
         kept["verdict"] = value
+        kept["undone_at"] = time.time()
         _UNDO.append(kept)
         return True
     except Exception:  # a broken store must not take the page down
         return False
 
 
-def undo() -> bool:
-    """Put the last verdict's record back in the queue."""
+def _undo_eligible(row: dict) -> bool:
+    """A row may come back only while it is inside the undo window and the TTL."""
     try:
-        if not _UNDO:
+        if time.time() - float(row.get("undone_at", 0)) > UNDO_WINDOW_SECONDS:
             return False
-        return review_queue.restore(_UNDO.pop())
+        ttl = review_queue.ttl_seconds()
+        return not ttl or review_queue._age(row) <= ttl  # pylint: disable=protected-access
+    except (TypeError, ValueError):
+        return False
+
+
+def undo() -> bool:
+    """Put the last verdict's record back, if it is still eligible to come back."""
+    try:
+        while _UNDO:
+            row = _UNDO[-1]
+            if not _undo_eligible(row):
+                _UNDO.pop()
+                continue
+            if review_queue.restore(row):
+                _UNDO.pop()
+                return True
+            return False  # a failed restore keeps the row, so undo can be retried
+        return False
     except Exception:
         return False
 
@@ -249,8 +283,22 @@ def _undo_depth() -> int:
     return len(_UNDO)
 
 
+ALLOWED_HOSTS = ("127.0.0.1", "localhost", "[::1]")
+
+
+def host_allowed(value: str) -> bool:
+    """Only a loopback Host is served, so a rebound name cannot read the queue.
+
+    This is not authentication: any process on the machine can still connect, which
+    is the documented trust model for a single-user local tool.
+    """
+    name = (value or "").rsplit(":", 1)[0] if not (value or "").startswith("[") else value.split("]")[0] + "]"
+    return name in ALLOWED_HOSTS
+
+
 class _Handler(http_server.BaseHTTPRequestHandler):
     server_version = "nebula-review/2.0"
+    timeout = SOCKET_TIMEOUT_SECONDS
 
     def log_message(self, *args):  # quiet: this runs on someone's laptop
         return
@@ -271,6 +319,9 @@ class _Handler(http_server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self) -> None:  # noqa: N802 - http.server naming
+        if not host_allowed(self.headers.get("Host", "")):
+            self._send(403, json_body({"error": "host not allowed"}))
+            return
         path = urlparse(self.path).path
         if path == "/":
             self._send(200, PAGE, "text/html")
@@ -280,9 +331,19 @@ class _Handler(http_server.BaseHTTPRequestHandler):
             self._send(404, json_body({"error": "not found"}))
 
     def do_POST(self) -> None:  # noqa: N802 - http.server naming
+        if not host_allowed(self.headers.get("Host", "")):
+            self._send(403, json_body({"error": "host not allowed"}))
+            return
         path = urlparse(self.path).path
         try:
             length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            length = -1
+        if not 0 <= length <= MAX_BODY:
+            # A negative or huge length would block the single-threaded server.
+            self._send(400, json_body({"error": "bad payload"}))
+            return
+        try:
             payload = json.loads(self.rfile.read(length) or b"{}")
             if not isinstance(payload, dict):
                 raise ValueError("payload")
@@ -305,6 +366,8 @@ def make_server(host: str = "127.0.0.1", port: int | None = None) -> http_server
         try:
             port = int(os.environ.get(ENV_PORT, DEFAULT_PORT))
         except (TypeError, ValueError):
+            port = DEFAULT_PORT
+        if not 0 <= port <= 65535:
             port = DEFAULT_PORT
     return http_server.HTTPServer((host, port), _Handler)
 

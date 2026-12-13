@@ -136,7 +136,6 @@ def test_expired_records_are_purged():
     for row in rows:
         row['ts'] = '2020-01-01T00:00:00Z'
     path.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
-    review_queue._STATE.path = None  # pylint: disable=protected-access
     assert review_queue.purge_expired(3600) == len(rows)
     assert review_queue.records() == []
 

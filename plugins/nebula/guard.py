@@ -166,6 +166,32 @@ CLI_AUTH = re.compile(r'(?i)\b(curl|mysql)\b')
 CLI_FLAG = re.compile(r'-[up]')
 
 
+def _flag_value(body, at, flag):
+    """The value one flag carries, or None when this position does not carry one.
+
+    Every position after the command word is tried, so an earlier token that only
+    looks like the flag (``-u2``, ``-url``) cannot hide the real one later on the
+    line. curl also accepts ``-uuser:pass`` with no space; that attached form counts
+    only when it reads as a credential, never for a bare word.
+    """
+    start = at + len(flag)
+    attached = False
+    if start < len(body) and body[start].isspace():
+        while start < len(body) and body[start].isspace():
+            start += 1
+    elif flag == '-u':
+        attached = True
+    end = start
+    while end < len(body) and not body[end].isspace():
+        end += 1
+    if end <= start:
+        return None
+    token = body[start:end]
+    if attached and ':' not in token and '@' not in token:
+        return None
+    return start, end
+
+
 def _cli_auth_spans(text):
     """Where a ``curl -u`` / ``mysql -p`` value sits, found without a backtracking regex.
 
@@ -191,20 +217,12 @@ def _cli_auth_spans(text):
                 continue
             want = '-u' if match.group(1).lower() == 'curl' else '-p'
             where = positions[want]
-            index = bisect.bisect_left(where, head)
-            if index >= len(where):
-                continue
-            start = where[index] + 2
-            if want == '-u':
-                if start >= len(body) or not body[start].isspace():
+            for index in range(bisect.bisect_left(where, head), len(where)):
+                found = _flag_value(body, where[index], want)
+                if found is None:
                     continue
-                while start < len(body) and body[start].isspace():
-                    start += 1
-            end = start
-            while end < len(body) and not body[end].isspace():
-                end += 1
-            if end > start:
-                yield line.start() + start, line.start() + end
+                yield line.start() + found[0], line.start() + found[1]
+                break
 
 
 STRUCTURE = frozenset({'role','type','id','name','model','tool_call_id','call_id','mime_type','media_type','tool_choice','finish_reason','continuationToken'})
@@ -260,6 +278,9 @@ class Session:
     size: int = 0
     roots: set = field(default_factory=_work_roots)
     root_order: list = field(default_factory=list)
+    # Ids of the review records this session wrote, newest last, so a rolled-back
+    # request can take its candidates off disk again.
+    recent: list = field(default_factory=list)
 
 class Guard:
     """Bounded memory only. Expiry loses restoration, never forwards a forgotten map."""
@@ -280,7 +301,10 @@ class Guard:
             raise ValueError('session identity required')
         now=time.monotonic()
         for key,s in list(self.sessions.items()):
-            if now-s.touched > self.limits[3]: self.sessions.pop(key,None)
+            if now-s.touched > self.limits[3]:
+                self.sessions.pop(key,None)
+                # The end hook never runs for an evicted session, so its candidates go here.
+                review_queue.purge_session(s.nonce)
         if sid not in self.sessions:
             if len(self.sessions)>=self.limits[0]: raise ValueError('session capacity')
             self.sessions[sid]=Session()
@@ -303,11 +327,15 @@ class Guard:
 
     @staticmethod
     def _snapshot_session(s):
-        return ({t:Entry(e.value,e.kind) for t,e in s.entries.items()},dict(s.reverse),s.size)
+        return ({t:Entry(e.value,e.kind) for t,e in s.entries.items()},dict(s.reverse),s.size,list(s.recent))
 
     @staticmethod
     def _restore_session(s,snap):
-        s.entries,s.reverse,s.size=snap
+        entries,reverse,size,recent=snap
+        # A rolled-back request must not leave its candidates on disk either.
+        for record_id in s.recent[len(recent):]:
+            review_queue.purge(record_id)
+        s.entries,s.reverse,s.size,s.recent=entries,reverse,size,list(recent)
 
     def spans(self,text,s=None):
         if len(text)>131_072:return [(0,len(text),'SECRET','oversize_text')]
@@ -437,29 +465,56 @@ class Guard:
         line_start=text.rfind('\n',0,start)+1
         line_end=text.find('\n',end)
         if line_end<0:line_end=len(text)
-        parts=[];cursor=line_start
+        parts=[];cursor=line_start;offset=None
         for a,b,_k,_r in spans:
             if b<=line_start or a>=line_end:continue
-            if a<=start and b>=end:continue
+            if a<=start and b>=end:
+                # The candidate itself is left out of the context, but its place in the
+                # built line is what the crop below has to centre on.
+                offset=len(''.join(parts))+max(0,start-cursor)
+                continue
             left=max(a,line_start);right=min(b,line_end)
             if left<cursor:continue
             parts.append(text[cursor:left]);parts.append('[HG]');cursor=right
         parts.append(text[cursor:line_end])
-        line=''.join(parts).strip()
+        raw=''.join(parts)
+        line=raw.strip()
         if len(line)<=review_queue.MAX_CONTEXT:return line
-        offset=max(0,start-line_start)
+        lead=len(raw)-len(raw.lstrip())
+        offset=max(0,(offset if offset is not None else start-line_start)-lead)
         begin=max(0,offset-review_queue.MAX_CONTEXT//2)
         head='\u2026' if begin else ''
         room=review_queue.MAX_CONTEXT-len(head)-1
         return head+line[begin:begin+room]+'\u2026'
 
+    def _withheld(self,s,rule,text):
+        """Record a payload the guard withheld whole, as the candidate a reviewer can see.
+
+        The queue bounds a span at ``MAX_SPAN``, so the row carries the start of the
+        withheld text and says so; the alternative is a mask nobody can review.
+        """
+        self._record(s,kind='SECRET',rule=rule,value=text[:review_queue.MAX_SPAN],
+                     context='withheld whole: {0} characters'.format(len(text)))
+
+    def _record(self,s,**candidate):
+        """Record one candidate and remember its id, so a rolled-back request can drop it."""
+        record_id=review_queue.record(session=s.nonce,**candidate)
+        if record_id:
+            s.recent.append(record_id)
+            del s.recent[:-512]
+        return record_id
+
     def text(self,text,s):
         # Obfuscated sensitive labels are ambiguous by design: hide the whole value
         # rather than risk an incorrect span replacement or a partial leak.
-        if _has_obfuscated_sensitive_assignment(text):return MARKER
+        if _has_obfuscated_sensitive_assignment(text):
+            self._withheld(s,'obfuscated_label',text)
+            return MARKER
         # Exact registered literals are masked even when the surrounding label is absent.
         # Placeholder-looking user input never creates a mapping.
-        if len(text)>131_072:return MARKER
+        if len(text)>131_072:
+            self._withheld(s,'oversize_text',text)
+            return MARKER
         # A prompt may mix prose with standalone JSON lines. Whole-string json.loads()
         # misses those lines, while regex-only scanning can miss nested name/value pairs.
         # Walk valid JSON lines structurally and replace only lines whose decoded value changes.
@@ -490,7 +545,9 @@ class Guard:
         for m in TOKEN.finditer(text): protected.append(m.span())
         scan=TOKEN.sub(lambda m:' '*len(m[0]) if m[0] in s.entries else m[0],text)
         spans=self.spans(scan,s)
-        if len(spans)>512:return MARKER
+        if len(spans)>512:
+            self._withheld(s,'span_cap',text)
+            return MARKER
         clean=[]
         for a,b,k,rule in sorted(spans,key=lambda t:(t[0],-(t[1]-t[0]))):
             if any(a==x and b==y and text[x:y] in s.entries for x,y in protected):continue
@@ -500,8 +557,8 @@ class Guard:
         # Record every candidate before masking: the reviewer needs the value and the line it
         # came from, and both are gone from this text once the token replaces them.
         for a,b,k,rule in clean:
-            review_queue.record(kind=k,rule=rule,value=text[a:b],
-                                context=self.line_context(text,a,b,clean),session=s.nonce)
+            self._record(s,kind=k,rule=rule,value=text[a:b],
+                          context=self.line_context(text,a,b,clean))
         for a,b,k,_rule in reversed(clean):
             text=text[:a]+self.remember(s,text[a:b],k)+text[b:]
 
@@ -543,14 +600,17 @@ class Guard:
             if self.remaining<0:return MARKER
             if key in {'image_url','data','b64_json','file_data','audio','bytes','signature','thoughtSignature','encrypted_content'} or obj.startswith('data:'):return MARKER
             if key in STRUCTURE:
-                if self.spans(obj,s):return MARKER
+                if self.spans(obj,s):
+                    # The value is withheld, but a person should still see the candidate.
+                    self._record(s,kind='SECRET',rule='structural_key',value=obj,field=key)
+                    return MARKER
                 return obj
             # Credential headers are secrets even without a scheme or with a
             # reference-looking value. Required controls_changed denies header
             # rewriting rather than silently changing transport controls.
             if key.lower() in AUTH_KEYS:
                 if obj in s.entries or not obj:return obj
-                review_queue.record(kind='SECRET',rule='auth_header',value=obj,field=key,session=s.nonce)
+                self._record(s,kind='SECRET',rule='auth_header',value=obj,field=key)
                 return self.remember(s,obj,'SECRET')
             # JSON text is still content. Walk decoded containers using the same
             # bounded policy as real objects, including name/value indirection.
@@ -573,10 +633,10 @@ class Guard:
                     if obj and not cred._secret_skip(obj):
                         # Schema type shorthand is structure only inside a schema definition.
                         if cred._is_schema_path(path) and obj.strip().lower() in cred._SCHEMA_TYPES:return obj
-                        review_queue.record(kind='SECRET',rule='field_key',value=obj,field=key,session=s.nonce)
+                        self._record(s,kind='SECRET',rule='field_key',value=obj,field=key)
                         return self.remember(s,obj,'SECRET')
                 elif obj and not cred._looks_like_reference(obj):
-                    review_queue.record(kind=effective,rule='field_key',value=obj,field=key,session=s.nonce)
+                    self._record(s,kind=effective,rule='field_key',value=obj,field=key)
                     return self.remember(s,obj,effective)
             return self.text(obj,s)
         if isinstance(obj,dict):
@@ -589,7 +649,7 @@ class Guard:
         if isinstance(obj,(list,tuple)):return [self.walk(v,s,key,depth+1,path+(i,)) for i,v in enumerate(obj)]
         if isinstance(obj,(int,float)) and not isinstance(obj,bool):
             if isinstance(key,str) and (key.lower() in AUTH_KEYS or cred.classify_field(key)=='SECRET' or key.lower() in {'mongodb_uri','database_url','redis_url','connection_string'}):
-                review_queue.record(kind='SECRET',rule='field_key_number',value=str(obj),field=key,session=s.nonce)
+                self._record(s,kind='SECRET',rule='field_key_number',value=str(obj),field=key)
                 return self.remember(s,str(obj),'SECRET')
             return obj
         if obj is None or isinstance(obj,bool):return obj
