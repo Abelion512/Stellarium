@@ -202,7 +202,8 @@ def _position(row: dict, fallback: int) -> float:
     """Sort key for one row: its recorded position, or its file index when unusable."""
     try:
         value = float(row.get("pos", fallback))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # A hand-edited pos can be a 401-digit integer, which float() refuses to convert.
         return float(fallback)
     return value if math.isfinite(value) else float(fallback)
 
@@ -369,7 +370,11 @@ def flush_pending() -> int:
 
 
 def purge(record_id: str) -> int:
-    """Drop one record, the verdict path; returns how many records were removed."""
+    """Drop one record; returns how many were removed, or -1 when the rewrite failed.
+
+    The -1 matters: a caller rolling a request back cannot tell "not there" from
+    "could not write" by a 0, and a silent failure leaves a value on disk.
+    """
     try:
         flush_pending()
         with _locked(queue_path()):
@@ -381,7 +386,7 @@ def purge(record_id: str) -> int:
             _write(path, keep)
             return len(rows) - len(keep)
     except Exception:
-        return 0
+        return -1
 
 
 def purge_session(session: str) -> int:

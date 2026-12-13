@@ -284,7 +284,40 @@ def test_a_row_with_an_unusable_position_does_not_raise():
     rows = [{'id': 'a', 'pos': 'not-a-number', 'ts': now, 'span': 'x', 'rule': 'email'},
             {'id': 'b', 'pos': 3, 'ts': now, 'span': 'y', 'rule': 'phone'}]
     path.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
-    assert {row['id'] for row in review_queue.records()} == {'a', 'b'}
+    # The unusable row keeps its file position (index 0) instead of sorting anywhere else.
+    assert [row['id'] for row in review_queue.records()] == ['a', 'b']
+
+
+def test_a_huge_position_does_not_kill_the_cards_endpoint():
+    path = review_queue.queue_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+    rows = [{'id': 'huge', 'pos': int('9' * 401), 'ts': now, 'span': 'x', 'rule': 'email'},
+            {'id': 'small', 'pos': 1, 'ts': now, 'span': 'y', 'rule': 'phone'}]
+    path.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
+    # float() refuses a 401-digit integer; the row falls back to its file position, so it
+    # stays first instead of raising through the cards endpoint.
+    assert [row['id'] for row in review_queue.records()] == ['huge', 'small']
+    assert len(review_ui.cards()) == 2
+
+
+def test_a_failed_rollback_purge_is_deferred(monkeypatch):
+    guard = Guard()
+    session = guard.session('rollback')
+    snapshot = guard._snapshot_session(session)  # pylint: disable=protected-access
+    guard._record(session, kind='PII', rule='email', value='a@b.test')  # pylint: disable=protected-access
+    working_write = review_queue._write  # pylint: disable=protected-access
+
+    def broken_write(path, rows):
+        raise OSError('disk gone')
+
+    monkeypatch.setattr(review_queue, '_write', broken_write)
+    guard._restore_session(session, snapshot)  # pylint: disable=protected-access
+    assert session.nonce in _pending(), 'a purge that failed must be written down'
+
+    monkeypatch.setattr(review_queue, '_write', working_write)
+    review_queue.purge_expired()
+    assert _rows() == []
 
 
 def test_a_bad_stamp_never_puts_infinity_on_the_wire():

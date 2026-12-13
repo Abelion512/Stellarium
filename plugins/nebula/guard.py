@@ -343,8 +343,11 @@ class Guard:
             review_queue.purge_session(s.nonce)
         else:
             for recorded,record_id in s.recent:
-                if recorded > seq:
-                    review_queue.purge(record_id)
+                if recorded > seq and review_queue.purge(record_id) < 0:
+                    # The rewrite failed, so the row is still on disk: hand the session to
+                    # the pending list, which the next queue operation retries.
+                    review_queue.defer_purge(s.nonce)
+                    break
         s.entries,s.reverse,s.size=entries,reverse,size
         s.recent,s.recent_seq=list(recent),seq
 
