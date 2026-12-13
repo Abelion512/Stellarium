@@ -8,6 +8,7 @@ from __future__ import annotations
 # pylint: disable=protected-access
 import json
 import math
+import os
 import re
 import secrets
 import threading
@@ -24,6 +25,141 @@ PATH = re.compile(r'(?<![\w:/])(?:/(?!/)[A-Za-z0-9_.-]+/|~/|[A-Za-z]:\\)[^\s"\'<
 URL = re.compile(r'\b[a-z][a-z0-9+.-]{0,31}://[^\s<>"\']+',re.I)
 PEM = re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)')
 LABEL = re.compile(r'(?i)\b(?:username|user_name|email|phone|address|alamat|nik|ktp|npwp)\b')
+_PATH_ARG_KEYS = ('path', 'file_path', 'workdir', 'cwd', 'directory', 'dir')
+
+
+def _work_roots():
+    """Directories a session works in, as absolute paths. Seeded with the process working
+    directory and extended by every directory a tool call names (``_learn_roots``): a path under
+    one of them is work material the model must be able to read, a path outside them is not."""
+    try:
+        cwd = os.path.abspath(os.getcwd())
+    except OSError:
+        return set()
+    # A root of "/" would make every path a work path; that is a host misconfiguration, not a
+    # reason to stop masking paths at all.
+    return {cwd} if cwd != os.sep else set()
+
+
+def _normalize_root(value):
+    """A root that can bound a path comparison, or None when it cannot.
+
+    ``/`` keeps its separator under ``rstrip(os.sep)`` as an empty string, and
+    ``startswith("" + os.sep)`` is true for every absolute path: one tool call naming the
+    filesystem root would otherwise stop masking paths for the rest of the session. Symlinks are
+    resolved first, so a root that points out of itself cannot widen the comparison either."""
+    try:
+        root = os.path.realpath(os.path.abspath(value))
+    except OSError:
+        return None
+    root = root.rstrip(os.sep)
+    return root or None
+
+
+_MAX_ROOTS = 32
+
+
+def _remember_root(s, root):
+    """Record one work root, keeping the set bounded to the directories the session uses now.
+
+    Every path a call named used to stay a root for the life of the session: 200 calls left 401
+    entries, and each one widened what the model could read for the rest of the run. The set now
+    holds the most recent ``_MAX_ROOTS`` roots and drops the oldest, so it describes the session's
+    current work rather than every path that ever passed through it. The directories the session
+    started with are never evicted."""
+    order = s.root_order
+    if not order:
+        order.extend(sorted(s.roots))
+    if root in s.roots:
+        if root in order:
+            order.remove(root)
+        order.append(root)
+        return
+    seed = _work_roots()
+    s.roots.add(root)
+    order.append(root)
+    while len(s.roots) > _MAX_ROOTS and order:
+        oldest = order.pop(0)
+        if oldest in seed:
+            continue
+        s.roots.discard(oldest)
+
+
+def _learn_roots(s, args):
+    """Record the directories one tool call names, in a path slot or inside a shell command. The
+    model has already been pointed at them, so masking their paths back at it only blocks the
+    work it was asked to do (and re-masking a command it already ran makes it look unresolved)."""
+    named = [args[key] for key in _PATH_ARG_KEYS if isinstance(args.get(key), str)]
+    command = args.get('command')
+    if isinstance(command, str):
+        named += [match[0] for match in PATH.finditer(command)]
+    for value in named:
+        if not value.startswith('/'):
+            continue
+        # The path the call named, and nothing else. Recording its parent made one named file
+        # expose every sibling in its directory; a named directory still covers its contents
+        # because the prefix check below matches paths under a root.
+        root = _normalize_root(value)
+        if root is not None:
+            _remember_root(s, root)
+
+
+def _visible_path(path, roots):
+    """True when *path* is a work path: absolute and under one of the session's roots. A
+    ``~``-relative, Windows or rootless path is never visible, so it stays masked. Both sides are
+    resolved through symlinks: a link inside a work root that points out of it is not work
+    material, and a root that normalizes to nothing bounds nothing."""
+    if not roots or path.startswith('~') or re.match(r'[A-Za-z]:[\\/]', path):
+        return False
+    try:
+        target = os.path.realpath(os.path.abspath(path))
+    except OSError:
+        return False
+    for root in roots:
+        root = _normalize_root(root)
+        if root is None:
+            continue
+        if target == root or target.startswith(root + os.sep):
+            return True
+    return False
+
+
+def _looks_like_file(segment):
+    """A final path segment that carries a plausible extension: ``plan.txt``, not ``My`` or ``v1``."""
+    if '.' not in segment:
+        return False
+    ext = segment.rsplit('.', 1)[1]
+    return 2 <= len(ext) <= 5 and ext.isalnum()
+
+
+def _path_end(text, end):
+    """End of the span a path match ending at *end* covers: the match plus the continuation that
+    still reads as part of the same path (``My Documents/plan.txt``), so a path with spaces stays
+    whole. A span that already ends at a file stops there, and a URL after a path is never part of
+    it, so ``and/or``, ``12/13`` and ``https://...`` stay with the model."""
+    stop = text.find('\n', end)
+    stop = len(text) if stop < 0 else stop
+    last, pos = end, end
+    while True:
+        space = pos
+        while space < stop and text[space] in ' \t':
+            space += 1
+        token_end = space
+        while token_end < stop and text[token_end] not in ' \t':
+            token_end += 1
+        if token_end == space:
+            return last
+        token = text[space:token_end]
+        if URL.match(token):
+            return last
+        if _looks_like_file(text[:pos].rsplit('/', 1)[-1]):
+            return last
+        if '/' in token or '\\' in token or _looks_like_file(token):
+            last = pos = token_end
+            continue
+        return last
+
+
 STRUCTURE = frozenset({'role','type','id','name','model','tool_call_id','call_id','mime_type','media_type','tool_choice','finish_reason','continuationToken'})
 VALUE_KEYS = {'default','example','examples','const','value'}
 AUTH_KEYS = frozenset({'authorization', 'proxy-authorization'})
@@ -75,6 +211,8 @@ class Session:
     reverse: dict = field(default_factory=dict)
     touched: float = field(default_factory=time.monotonic)
     size: int = 0
+    roots: set = field(default_factory=_work_roots)
+    root_order: list = field(default_factory=list)
 
 class Guard:
     """Bounded memory only. Expiry loses restoration, never forwards a forgotten map."""
@@ -124,7 +262,7 @@ class Guard:
     def _restore_session(s,snap):
         s.entries,s.reverse,s.size=snap
 
-    def spans(self,text):
+    def spans(self,text,s=None):
         if len(text)>131_072:return [(0,len(text),'SECRET')]
         spans=[]
         def add(a,b,kind):
@@ -224,19 +362,16 @@ class Guard:
         urls=[m.span() for m in URL.finditer(text)]
         if len(urls)>256:return [(0,len(text),'SECRET')]
         for m in PATH.finditer(text):
-            if not any(a<=m.start()<b for a,b in urls):
-                end=text.find('\n',m.end());end=len(text) if end<0 else end
-                tail=text[m.end():end]
-                # Recognizable prose/shell/diagnostic delimiters are not a spaced filename.
-                # Ambiguous unquoted whitespace paths remain withheld as one secret span.
-                prose = re.match(r"\s*(?:please\b|then\b|and\b|ok\b|&&|\|\||[,(;\"\')\]{}]|<HG:)",tail)
-                diagnostic=re.search(r':\d+(?::\d+)?(?::)?$',m[0])
-                if tail.strip() and not prose and not diagnostic:
-                    add(m.start(),end,'SECRET')
-                else:
-                    path_end=m.end()
-                    if diagnostic:path_end=m.start()+diagnostic.start()
-                    add(m.start(),path_end,'PATH')
+            if any(a<=m.start()<b for a,b in urls):continue
+            # A path under a session root is work material, not private: the model needs it to
+            # read the file it was pointed at, and a placeholder here is what made it paste
+            # tokens into terminal commands (blocked as an unresolved placeholder). Everything
+            # else is masked as ONE bounded span: the path plus a path-like continuation, never
+            # the rest of the line, so ordinary text after a path stays readable.
+            if s is not None and _visible_path(m[0],s.roots):continue
+            diagnostic=re.search(r':\d+(?::\d+)?(?::)?$',m[0])
+            path_end=m.start()+diagnostic.start() if diagnostic else _path_end(text,m.end())
+            add(m.start(),path_end,'PATH')
         # Merge overlapping detections, but do not merge adjacent independent values.
         merged=[]
         for a,b,k in sorted(spans):
@@ -281,7 +416,7 @@ class Guard:
         protected=[]
         for m in TOKEN.finditer(text): protected.append(m.span())
         scan=TOKEN.sub(lambda m:' '*len(m[0]) if m[0] in s.entries else m[0],text)
-        spans=self.spans(scan)
+        spans=self.spans(scan,s)
         if len(spans)>512:return MARKER
         clean=[]
         for a,b,k in sorted(spans,key=lambda t:(t[0],-(t[1]-t[0]))):
@@ -301,6 +436,12 @@ class Guard:
         if len(entries)*len(text)>32_000_000:return MARKER
         for entry in entries:
             if len(entry.value)<4 and entry.kind!='SECRET':continue
+            # A PATH this session now works in is work material, not private: masking it back
+            # would put the placeholder in front of the model for a file it was just pointed at,
+            # which is the loop this rule exists to break. Only PATH is exempt, and only while the
+            # value is still under a learned root; a SECRET, PII or cookie value is re-masked here
+            # whatever else the session has learned.
+            if entry.kind=='PATH' and _visible_path(entry.value,s.roots):continue
             start=0
             while entry.value and (i:=text.find(entry.value,start))>=0:
                 end=i+len(entry.value)
@@ -324,7 +465,7 @@ class Guard:
             if self.remaining<0:return MARKER
             if key in {'image_url','data','b64_json','file_data','audio','bytes','signature','thoughtSignature','encrypted_content'} or obj.startswith('data:'):return MARKER
             if key in STRUCTURE:
-                if self.spans(obj):return MARKER
+                if self.spans(obj,s):return MARKER
                 return obj
             # Credential headers are secrets even without a scheme or with a
             # reference-looking value. Required controls_changed denies header
@@ -357,7 +498,7 @@ class Guard:
                 elif obj and not cred._looks_like_reference(obj):return self.remember(s,obj,effective)
             return self.text(obj,s)
         if isinstance(obj,dict):
-            if any(not isinstance(k,str) or self.spans(k) or _invisible_sensitive_name(k) for k in obj):
+            if any(not isinstance(k,str) or self.spans(k,s) or _invisible_sensitive_name(k) for k in obj):
                 return MARKER
             if obj.get('type') in {'image_url','input_image','image','audio','input_audio','file','input_file'}:
                 return {'type':'text','text':'[GUARD_WITHHELD_MEDIA: cover sensitive content locally]'}
@@ -540,6 +681,11 @@ class Guard:
                         # Exact token or plain relative suffix only; no traversal, whitespace or shell.
                         if not suffix or (re.fullmatch(r'/[A-Za-z0-9_.\-/]+',suffix) and '..' not in suffix.split('/')):
                             new['path']=s.entries[match[0]].value+suffix
+                # Decide first, learn second: a request the guard refuses must not widen the
+                # directories the session may read. The host asks pre_tool about the same args
+                # this returns, so the verdict here is the verdict the call gets.
+                if self.pre_tool(new) is None:
+                    _learn_roots(s,new)
                 return {'args':new}
             except Exception:return {'args':{'_guard_blocked':True}}
 

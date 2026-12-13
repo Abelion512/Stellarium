@@ -28,7 +28,9 @@ system-prompt note via register_system_prompt_section; keep both consistent.
 1. Treat tokens as opaque stand-ins; never invent the original value.
 2. Credentials never restore — do not build flows that need the real secret
    back from the model side.
-3. Only PATH tokens in read_file / write_file / patch / search_files path
+3. A path under a session work root (the working directory, or a directory a
+   tool call named) is not masked; only a path outside those roots becomes a
+   token. Only PATH tokens in read_file / write_file / patch / search_files path
    slots restore for local execution. Shell/terminal, URLs, outbound
    messages and delegate goals are blocked rather than interpolated — plan
    coding work around that.
