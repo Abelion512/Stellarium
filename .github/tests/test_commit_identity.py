@@ -49,7 +49,7 @@ def commit(repo, message, author, committer=('GitHub', 'noreply@github.com'), pa
 
 def run(repo, spec='HEAD'):
     return subprocess.run([sys.executable, str(SCRIPT), spec],
-                          capture_output=True, text=True, cwd=str(repo))
+                          capture_output=True, text=True, cwd=str(repo), check=False)
 
 
 def one_commit(message, author, committer=('GitHub', 'noreply@github.com')):
@@ -154,7 +154,7 @@ class CommitIdentityTest(unittest.TestCase):
 
 def has_commit(sha):
     probe = subprocess.run(['git', '-C', str(ROOT), 'cat-file', '-e', sha + '^{commit}'],
-                           capture_output=True)
+                           capture_output=True, check=False)
     return probe.returncode == 0
 
 
