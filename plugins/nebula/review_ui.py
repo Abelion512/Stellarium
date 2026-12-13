@@ -105,7 +105,7 @@ const txt=s=>String(s==null?'':s).replace(/&lt;/g,'<').replace(/&gt;/g,'>').repl
 let cards=[],idx=0,busy=false,canUndo=false;
 function show(){
   const c=cards[idx];
-  if(!c){el('card').hidden=true;el('empty').hidden=false;el('count').textContent='';el('left').disabled=el('right').disabled=true;return;}
+  if(!c){el('card').hidden=true;el('empty').hidden=false;el('empty').textContent='Queue is empty.\nNew candidates show up here as they are masked.';el('count').textContent='';el('left').disabled=el('right').disabled=true;return;}
   el('card').hidden=false;el('empty').hidden=true;
   el('empty').textContent='Queue is empty.\nNew candidates show up here as they are masked.';
   el('rule').textContent=txt(c.rule)||'candidate';

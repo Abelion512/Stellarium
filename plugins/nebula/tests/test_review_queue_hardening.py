@@ -262,13 +262,17 @@ def test_close_writes_down_a_purge_it_cannot_finish(monkeypatch):
     assert all(row['session'] != stranded for row in _rows())
 
 
-def test_a_rolled_back_request_purges_even_after_the_window_wraps():
+def test_a_rolled_back_request_purges_even_after_the_window_wraps(monkeypatch):
+    from nebula import guard as guard_module
+
+    monkeypatch.setattr(guard_module, 'RECORD_WINDOW', 8)
     guard = Guard()
     session = guard.session('long-lived')
     snapshot = guard._snapshot_session(session)  # pylint: disable=protected-access
-    for index in range(1030):
+    for index in range(20):
         guard._record(session, kind='PII', rule='email', value='user%d@b.test' % index)  # pylint: disable=protected-access
-    assert len(session.recent) < 1030, 'the window is bounded'
+    assert len(session.recent) == 8, 'the window must actually wrap for this test to mean anything'
+    assert session.recent[0][0] > 1, 'the oldest retained id is past the snapshot'
     guard._restore_session(session, snapshot)  # pylint: disable=protected-access
     assert _rows() == [], 'a rollback must not leave candidates behind when the window wrapped'
 

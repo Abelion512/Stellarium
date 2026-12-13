@@ -409,10 +409,10 @@ def purge_expired(ttl: int | None = None) -> int:
     the write path too, so a queue nobody opens still cannot fill with dead rows.
     """
     try:
+        flush_pending()
         limit = ttl_seconds() if ttl is None else max(0, int(ttl))
         if not limit:
             return 0
-        flush_pending()
         with _locked(queue_path()):
             path = queue_path()
             rows = _read(path)

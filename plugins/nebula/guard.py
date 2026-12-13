@@ -59,6 +59,8 @@ def _normalize_root(value):
 
 
 _MAX_ROOTS = 32
+# How many recent record ids a session keeps for rollback; the test shrinks it.
+RECORD_WINDOW = 1024
 
 
 def _remember_root(s, root):
@@ -511,7 +513,7 @@ class Guard:
         if record_id:
             s.recent_seq+=1
             s.recent.append((s.recent_seq,record_id))
-            del s.recent[:-1024]
+            del s.recent[:-RECORD_WINDOW]
         return record_id
 
     def text(self,text,s):
