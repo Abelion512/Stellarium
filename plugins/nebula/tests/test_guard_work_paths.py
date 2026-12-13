@@ -125,3 +125,35 @@ def test_a_home_relative_or_windows_path_is_never_a_work_path(path):
     out = g.text(path, s)
     assert path not in out
     assert TOKEN.search(out) is not None
+
+def test_root_path_slot_does_not_make_every_absolute_path_a_work_path():
+    """A root of "/" normalizes to an empty prefix, and startswith("" + "/") matches everything."""
+    g = Guard()
+    g.tool_request("read_file", {"path": "/"}, session_id="root-slot")
+    out = g.text("key material at /home/someone/.ssh/id_rsa today", g.session("root-slot"))
+    assert "/home/someone" not in out and ".ssh/id_rsa" not in out
+
+
+def test_root_directory_slot_does_not_make_every_absolute_path_a_work_path():
+    g = Guard()
+    g.tool_request("list_dir", {"directory": "/"}, session_id="root-dir")
+    out = g.text("key material at /home/someone/.ssh/id_rsa today", g.session("root-dir"))
+    assert "/home/someone" not in out and ".ssh/id_rsa" not in out
+
+
+def test_symlink_out_of_a_work_root_stays_masked(tmp_path):
+    """abspath only normalizes lexically: <root>/link/id_rsa looks like work material while it
+    resolves to a file outside the root."""
+    g = Guard()
+    root = tmp_path / "work"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "id_rsa").write_text("secret")
+    (root / "link").symlink_to(outside, target_is_directory=True)
+    g.tool_request("read_file", {"path": str(root / "notes.txt")}, session_id="symlink")
+    text = "key material at " + str(root / "link" / "id_rsa") + " today"
+    out = g.text(text, g.session("symlink"))
+    assert str(root / "link" / "id_rsa") not in out
+    assert "id_rsa" not in out
+    assert "today" in out
