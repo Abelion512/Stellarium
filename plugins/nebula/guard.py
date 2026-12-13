@@ -627,7 +627,7 @@ class Guard:
                 # Never restore into shell, URL, content, messages or unknown tools.
                 if not isinstance(tool_name,str) or not tool_name.strip() or not isinstance(args,dict):
                     return {'args':{'_guard_blocked':True}}
-                new=dict(args);_learn_roots(s,new);v=new.get('path')
+                new=dict(args);v=new.get('path')
                 if tool_name in {'read_file','write_file','patch','search_files'} and isinstance(v,str):
                     match=TOKEN.match(v)
                     if match and match[0] in s.entries and s.entries[match[0]].kind=='PATH':
@@ -635,6 +635,11 @@ class Guard:
                         # Exact token or plain relative suffix only; no traversal, whitespace or shell.
                         if not suffix or (re.fullmatch(r'/[A-Za-z0-9_.\-/]+',suffix) and '..' not in suffix.split('/')):
                             new['path']=s.entries[match[0]].value+suffix
+                # Decide first, learn second: a request the guard refuses must not widen the
+                # directories the session may read. The host asks pre_tool about the same args
+                # this returns, so the verdict here is the verdict the call gets.
+                if self.pre_tool(new) is None:
+                    _learn_roots(s,new)
                 return {'args':new}
             except Exception:return {'args':{'_guard_blocked':True}}
 
