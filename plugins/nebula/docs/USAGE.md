@@ -9,7 +9,7 @@ metadata; no nebula Python code reads a `redact_pii` key. Required mode is
 selected by the host `security.require_privacy_guard` setting (see README),
 not by that manifest key.
 
-Follow [README](../README.md) for the matching local core patch, disposable-profile config, tests, rollback and limits. The model uses exact opaque tokens, not original secrets. Only the documented local path tool slots restore PATH. A capacity denial can need a fresh session or smaller local input; media, foreign-token or unsupported-route denials need the input/route corrected. Never bypass denial by switching to an unguarded provider.
+Follow [README](../README.md) for the matching local core patch, disposable-profile config, tests, rollback and limits. The model uses exact opaque tokens, not original secrets. A path under a session work root stays readable; only a path outside those roots is masked, and only the documented local path tool slots restore it. A capacity denial can need a fresh session or smaller local input; media, foreign-token or unsupported-route denials need the input/route corrected. Never bypass denial by switching to an unguarded provider.
 
 Do not infer a live login cookie from any generic process session ID. Cookie protection is limited to recognized structural/header forms. The skill is advice; mandatory core enforcement is separate. No passwords, cookies, map values or real account identifiers belong in documentation or skills.
 
@@ -25,6 +25,7 @@ Plugin skill coverage is documented in [`PLUGIN_SKILLS.md`](PLUGIN_SKILLS.md). I
 | Enforce the required local policy before supported provider egress | Requires the matching `agent.privacy_guard` contract in the pinned Hermes core; unsupported stock hosts must reject this guarantee | Required-mode E2E records the actual loopback provider bodies, including auxiliary title requests; see current CI run before describing this as passing |
 | Optional mode protects auxiliary/title traffic | Not guaranteed by optional request middleware; `register()` warns when the pinned required-policy core is absent or inactive | No; enable required mode with the matching core if auxiliary egress must be guarded |
 | Tool results are masked before they reach the model | Yes | Yes (replay of a tool result) |
+| Work paths (relative, or absolute under the process working directory and the directories a tool call named) reach the model unchanged, so the agent can read what it was pointed at; a path outside those roots stays masked as one bounded span and never swallows the rest of its line | Yes (`guard.py` `_work_roots`/`_visible_path`/`_path_end`; unit: [tests](../tests/test_guard_work_paths.py)) | Not covered by an E2E |
 | Placeholders are restored only to authorized local destinations, never sent back to the cloud | Documented local path slots only | **Not covered by an E2E** (UNRUN) |
 | Public text without a private value stays unchanged | Yes | Yes (benign text) |
 | A credential label written as prose ("API key: ...", "api/key=...", markdown "**api_key**: ...") is read as a field name, not only a single unbroken token | Yes: a spaced or slashed name counts only when every word is known field vocabulary, so ordinary prose stays unchanged | No; unit tests only ([credentials](../tests/test_credentials.py), [guard](../tests/test_guard.py)) |

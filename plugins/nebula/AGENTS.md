@@ -17,7 +17,7 @@ Plugin-specific guide. Repo-wide rules (PRs, CI, adding plugins) live in [the ro
 
 ## What it does
 
-- Detects secrets, PII, paths, cookies/session material, media/unsupported payloads.
+- Detects secrets, PII, paths outside the session's work roots, cookies/session material, media/unsupported payloads.
 - Masks them with per-session `<HG:nonce:hex24>` tokens in process memory only.
 - Required mode denies before egress when policy can't sanitize; optional mode masks but does not deny.
 - Credentials never restore. CLI final may restore exact known PII/path tokens into documented local path tool slots (`read_file`, `write_file`, `patch`, `search_files`). Shell, URLs, messages and delegate goals are blocked, not interpolated.
