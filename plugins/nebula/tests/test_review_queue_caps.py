@@ -69,3 +69,13 @@ def test_ui_describes_every_rule():
 def test_guard_has_no_bare_three_tuple_return():
     source = GUARD_SOURCE.read_text(encoding="utf-8")
     assert not re.search(r"return \[\(0,len\(text\),'SECRET'\)\]", source)
+
+
+def test_cli_auth_scan_stays_linear():
+    import time
+
+    guard = Guard()
+    for text in ("curl " * 20_000, "curl -u x " * 5_000, "mysql " * 20_000):
+        started = time.monotonic()
+        guard.spans(text)
+        assert time.monotonic() - started < 1, text[:16]

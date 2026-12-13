@@ -128,3 +128,15 @@ def test_responses_are_not_sniffable(base):
     with urllib.request.urlopen(request, timeout=5) as response:
         assert response.headers["X-Content-Type-Options"] == "nosniff"
         assert "<" not in response.read().decode("utf-8")
+
+
+def test_queued_markup_arrives_escaped(base):
+    guard = Guard()
+    guard.request({'messages': [{'role': 'user', 'content': 'api_key=</script><img src=x>'}]},
+                  session_id='markup')
+    with urllib.request.urlopen(base + '/api/cards', timeout=5) as response:
+        raw = response.read().decode('utf-8')
+    assert '<img' not in raw and '</script>' not in raw
+    cards = json.loads(raw)['cards']
+    assert cards, 'the candidate should be queued'
+    assert review_ui.wire('</script>') == '&lt;/script&gt;'

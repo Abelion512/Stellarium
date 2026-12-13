@@ -15,6 +15,7 @@ running; this module never opens a public port itself.
 
 from __future__ import annotations
 
+import html
 import json
 import os
 from collections import deque
@@ -95,16 +96,17 @@ cli_flag:'cli flag value',connection_string:'connection string',token_shape:'tok
 telegram_token:'telegram token',discord_token:'discord token',pem_private_key:'private key',
 native_prefix:'host prefix',secret_blob:'secret blob',url_userinfo:'url userinfo',oversize_text:'oversize text'};
 const el=id=>document.getElementById(id);
+const txt=s=>String(s==null?'':s).replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
 let cards=[],idx=0,busy=false;
 function show(){
   const c=cards[idx];
   if(!c){el('card').hidden=true;el('empty').hidden=false;el('count').textContent='';el('left').disabled=el('right').disabled=true;return;}
   el('card').hidden=false;el('empty').hidden=true;
-  el('rule').textContent=c.rule||'candidate';
-  el('span').textContent=c.span||'';
-  el('ctx').textContent=c.context||'(no context line)';
-  el('kind').textContent=c.kind||'?';
-  el('field').textContent=c.field?('field: '+c.field):'no field name';
+  el('rule').textContent=txt(c.rule)||'candidate';
+  el('span').textContent=txt(c.span);
+  el('ctx').textContent=txt(c.context)||'(no context line)';
+  el('kind').textContent=txt(c.kind)||'?';
+  el('field').textContent=c.field?('field: '+txt(c.field)):'no field name';
   el('ttl').textContent=c.expires_in_hours>0?('expires in '+c.expires_in_hours+'h'):'expired';
   el('guess').textContent='guess: '+(GUESS[c.rule]||c.rule||'unknown');
   el('count').textContent=(idx+1)+' / '+cards.length;
@@ -171,6 +173,16 @@ load();
 """
 
 
+def wire(value: str) -> str:
+    """Text for the card API, HTML-escaped so a queued span can never open a tag.
+
+    A candidate is whatever the guard caught, so it can contain markup. The page
+    puts it in the DOM with textContent and decodes these entities for display,
+    which keeps the value readable and the response unreadable as HTML.
+    """
+    return html.escape(str(value), quote=False)
+
+
 def json_body(payload: dict) -> str:
     """JSON for the wire with the characters that can open a tag escaped.
 
@@ -187,13 +199,13 @@ def _card(row: dict) -> dict:
     age = review_queue._age(row)  # pylint: disable=protected-access
     left = int((ttl - age) // 3600) if ttl else 0
     return {
-        "id": str(row.get("id", "")),
-        "rule": str(row.get("rule", "")),
-        "kind": str(row.get("kind", "")),
-        "span": str(row.get("span", "")),
-        "context": str(row.get("context", "")),
-        "field": str(row.get("field", "")),
-        "ts": str(row.get("ts", "")),
+        "id": wire(row.get("id", "")),
+        "rule": wire(row.get("rule", "")),
+        "kind": wire(row.get("kind", "")),
+        "span": wire(row.get("span", "")),
+        "context": wire(row.get("context", "")),
+        "field": wire(row.get("field", "")),
+        "ts": wire(row.get("ts", "")),
         "age_hours": round(age / 3600, 1),
         "expires_in_hours": max(0, left),
     }

@@ -6,6 +6,7 @@ builds on this plugin's existing rules. A match is a risk signal, not format val
 from __future__ import annotations
 # Shared credential helpers are internal to this plugin, not a public API.
 # pylint: disable=protected-access
+import bisect
 import json
 import math
 import os
@@ -159,6 +160,51 @@ def _path_end(text, end):
             last = pos = token_end
             continue
         return last
+
+
+CLI_AUTH = re.compile(r'(?i)\b(curl|mysql)\b')
+CLI_FLAG = re.compile(r'-[up]')
+
+
+def _cli_auth_spans(text):
+    """Where a ``curl -u`` / ``mysql -p`` value sits, found without a backtracking regex.
+
+    The pattern this replaces put two lazy runs on the same line, which backtracks
+    super-linearly on a line of repeated words. This walks each line once, keeps the
+    flag positions in sorted lists and looks each one up with a binary search, so the
+    work stays linear in the length of the text.
+
+    The rule is the one the pattern had: the command word, whitespace, the flag
+    somewhere later on the same line, then its value. curl needs whitespace between
+    the flag and the value; ``mysql -pVALUE`` does not.
+    """
+    for line in re.finditer(r'[^\n]+', text):
+        body = line.group(0)
+        positions = {'-u': [], '-p': []}
+        for flag in CLI_FLAG.finditer(body):
+            positions[flag.group(0).lower()].append(flag.start())
+        if not positions['-u'] and not positions['-p']:
+            continue
+        for match in CLI_AUTH.finditer(body):
+            head = match.end()
+            if head >= len(body) or not body[head].isspace():
+                continue
+            want = '-u' if match.group(1).lower() == 'curl' else '-p'
+            where = positions[want]
+            index = bisect.bisect_left(where, head)
+            if index >= len(where):
+                continue
+            start = where[index] + 2
+            if want == '-u':
+                if start >= len(body) or not body[start].isspace():
+                    continue
+                while start < len(body) and body[start].isspace():
+                    start += 1
+            end = start
+            while end < len(body) and not body[end].isspace():
+                end += 1
+            if end > start:
+                yield line.start() + start, line.start() + end
 
 
 STRUCTURE = frozenset({'role','type','id','name','model','tool_call_id','call_id','mime_type','media_type','tool_choice','finish_reason','continuationToken'})
@@ -353,7 +399,7 @@ class Guard:
                 pos=sentence.end()
             else:
                 pos=sentence.start('name')+1
-        for m in re.finditer(r'(?i)(?:\bcurl\s+[^\n]*?-u\s+|\bmysql\s+[^\n]*?-p)([^\s]+)',text):add(*m.span(1),'SECRET','cli_user_password')
+        for a,b in _cli_auth_spans(text):add(a,b,'SECRET','cli_user_password')
         for m in re.finditer(r'(?i)\b(?:authorization\s*:\s*)?(?:bearer|basic)\s+([^\s\"\']+)',text): add(*m.span(1),'SECRET','auth_scheme')
         for m in COOKIE_HEADER.finditer(text):add(*m.span(),'SECRET','cookie_header')
         for m in URL.finditer(text):
