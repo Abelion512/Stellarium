@@ -17,7 +17,7 @@ RULES = {
     "native_prefix", "cli_flag", "field_name", "auth_header", "secret_blob", "pii_label",
     "connection_string", "sentence_assign", "cli_user_password", "auth_scheme",
     "cookie_header", "url_userinfo", "email", "phone", "long_number", "head_cap", "url_cap",
-    "path", "field_key", "field_key_number",
+    "path", "field_key", "field_key_number", "structural_key", "obfuscated_label", "span_cap",
 }
 
 

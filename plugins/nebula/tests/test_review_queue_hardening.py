@@ -5,6 +5,7 @@ suite's conftest, so nothing here touches a real Hermes home.
 """
 import http.client
 import json
+import math
 import os
 import stat
 import threading
@@ -259,3 +260,31 @@ def test_close_writes_down_a_purge_it_cannot_finish(monkeypatch):
     _request(Guard(), 'mail c@d.test', session='next')  # the next operation retries it
     assert _pending() == []
     assert all(row['session'] != stranded for row in _rows())
+
+
+def test_a_rolled_back_request_purges_even_after_the_window_wraps():
+    guard = Guard()
+    session = guard.session('long-lived')
+    snapshot = guard._snapshot_session(session)  # pylint: disable=protected-access
+    for index in range(1030):
+        guard._record(session, kind='PII', rule='email', value='user%d@b.test' % index)  # pylint: disable=protected-access
+    assert len(session.recent) < 1030, 'the window is bounded'
+    guard._restore_session(session, snapshot)  # pylint: disable=protected-access
+    assert _rows() == [], 'a rollback must not leave candidates behind when the window wrapped'
+
+
+def test_a_row_with_an_unusable_position_does_not_raise():
+    path = review_queue.queue_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+    rows = [{'id': 'a', 'pos': 'not-a-number', 'ts': now, 'span': 'x', 'rule': 'email'},
+            {'id': 'b', 'pos': 3, 'ts': now, 'span': 'y', 'rule': 'phone'}]
+    path.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
+    assert {row['id'] for row in review_queue.records()} == {'a', 'b'}
+
+
+def test_a_bad_stamp_never_puts_infinity_on_the_wire():
+    card = review_ui._card({'id': 'x', 'ts': 'nonsense', 'span': 'a', 'rule': 'email'})  # pylint: disable=protected-access
+    assert math.isfinite(card['age_hours'])
+    assert math.isfinite(card['expires_in_hours'])
+    json.dumps(card, allow_nan=False)

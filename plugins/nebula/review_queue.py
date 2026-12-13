@@ -197,6 +197,15 @@ def _forget_pending(pending_path: Path, session: str) -> None:
     _write(pending_path, rows)
 
 
+def _position(row: dict, fallback: int) -> float:
+    """Sort key for one row: its recorded position, or its file index when unusable."""
+    try:
+        value = float(row.get("pos", fallback))
+    except (TypeError, ValueError):
+        return float(fallback)
+    return value if value == value and abs(value) != float("inf") else float(fallback)
+
+
 def _size(path: Path) -> int:
     try:
         return path.stat().st_size
@@ -326,9 +335,10 @@ def defer_purge(session: str) -> bool:
 def flush_pending() -> int:
     """Retry the deferred session purges, oldest first; returns how many finished.
 
-    The trigger is every queue operation (``record``, ``purge``, ``purge_expired``,
-    ``restore``) plus the next ``close``: the guard calls this on its own request path,
-    so a purge that failed once is retried as soon as the queue is touched again.
+    The trigger is ``record``, ``purge``, ``purge_expired`` and the next ``close``.
+    ``restore`` is deliberately not one: an undone row whose session purge is still
+    pending belongs to a session that is ending, and flushing there would delete it
+    again straight away.
     """
     try:
         with _locked(queue_path()):
@@ -423,9 +433,10 @@ def records(limit: int | None = None) -> list[dict]:
     """
     try:
         rows = [row for row in _read(queue_path()) if row.get("id")]
+        # A hand-edited or restored row can carry a non-numeric pos; it must not raise.
+        rows = sorted(enumerate(rows), key=lambda pair: (_position(pair[1], pair[0]), pair[0]))
     except Exception:
         return []
-    rows = sorted(enumerate(rows), key=lambda pair: (pair[1].get("pos", pair[0]), pair[0]))
     ordered = [row for _, row in rows]
     if limit is not None:
         try:

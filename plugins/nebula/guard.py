@@ -278,9 +278,10 @@ class Session:
     size: int = 0
     roots: set = field(default_factory=_work_roots)
     root_order: list = field(default_factory=list)
-    # Ids of the review records this session wrote, newest last, so a rolled-back
-    # request can take its candidates off disk again.
+    # (sequence, record id) for the review records this session wrote, newest last, so a
+    # rolled-back request can take its own candidates off disk again.
     recent: list = field(default_factory=list)
+    recent_seq: int = 0
 
 class Guard:
     """Bounded memory only. Expiry loses restoration, never forwards a forgotten map."""
@@ -327,15 +328,23 @@ class Guard:
 
     @staticmethod
     def _snapshot_session(s):
-        return ({t:Entry(e.value,e.kind) for t,e in s.entries.items()},dict(s.reverse),s.size,list(s.recent))
+        return ({t:Entry(e.value,e.kind) for t,e in s.entries.items()},dict(s.reverse),s.size,
+                list(s.recent),s.recent_seq)
 
     @staticmethod
     def _restore_session(s,snap):
-        entries,reverse,size,recent=snap
-        # A rolled-back request must not leave its candidates on disk either.
-        for record_id in s.recent[len(recent):]:
-            review_queue.purge(record_id)
-        s.entries,s.reverse,s.size,s.recent=entries,reverse,size,list(recent)
+        entries,reverse,size,recent,seq=snap
+        # A rolled-back request must not leave its candidates on disk either. The window is
+        # bounded, so when it no longer reaches back to the snapshot the whole session's
+        # rows go: over-purging this session is safe, leaving them behind is not.
+        if s.recent and s.recent[0][0] > seq + 1:
+            review_queue.purge_session(s.nonce)
+        else:
+            for recorded,record_id in s.recent:
+                if recorded > seq:
+                    review_queue.purge(record_id)
+        s.entries,s.reverse,s.size=entries,reverse,size
+        s.recent,s.recent_seq=list(recent),seq
 
     def spans(self,text,s=None):
         if len(text)>131_072:return [(0,len(text),'SECRET','oversize_text')]
@@ -500,8 +509,9 @@ class Guard:
         """Record one candidate and remember its id, so a rolled-back request can drop it."""
         record_id=review_queue.record(session=s.nonce,**candidate)
         if record_id:
-            s.recent.append(record_id)
-            del s.recent[:-512]
+            s.recent_seq+=1
+            s.recent.append((s.recent_seq,record_id))
+            del s.recent[:-1024]
         return record_id
 
     def text(self,text,s):

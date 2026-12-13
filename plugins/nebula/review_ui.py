@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import html
 import json
+import math
 import os
 import time
 from collections import deque
@@ -94,7 +95,7 @@ button:disabled{opacity:.4}
 </footer>
 <script>
 const GUESS={email:'looks like an email',phone:'looks like a phone',long_number:'long number',
-path:'file path',pii_label:'labelled field',field_name:'field name',field_key:'json field key',field_key_number:'numeric field value',auth_header:'auth header',sentence_assign:'sentence assignment',head_cap:'too many field heads',url_cap:'too many urls',
+path:'file path',pii_label:'labelled field',field_name:'field name',field_key:'json field key',field_key_number:'numeric field value',structural_key:'structural key',obfuscated_label:'obfuscated label',span_cap:'too many spans',auth_header:'auth header',sentence_assign:'sentence assignment',head_cap:'too many field heads',url_cap:'too many urls',
 auth_scheme:'bearer/basic',cookie_header:'cookie header',cli_user_password:'cli -u/-p',
 cli_flag:'cli flag value',connection_string:'connection string',token_shape:'token shape',
 telegram_token:'telegram token',discord_token:'discord token',pem_private_key:'private key',
@@ -106,6 +107,7 @@ function show(){
   const c=cards[idx];
   if(!c){el('card').hidden=true;el('empty').hidden=false;el('count').textContent='';el('left').disabled=el('right').disabled=true;return;}
   el('card').hidden=false;el('empty').hidden=true;
+  el('empty').textContent='Queue is empty.\nNew candidates show up here as they are masked.';
   el('rule').textContent=txt(c.rule)||'candidate';
   el('span').textContent=txt(c.span);
   el('ctx').textContent=txt(c.context)||'(no context line)';
@@ -209,6 +211,8 @@ def json_body(payload: dict) -> str:
 def _card(row: dict) -> dict:
     ttl = review_queue.ttl_seconds()
     age = review_queue._age(row)  # pylint: disable=protected-access
+    if not math.isfinite(age):  # an unparsable stamp is expired, never Infinity on the wire
+        age = float(ttl)
     left = max(0.0, ttl - age) if ttl else 0.0
     return {
         "id": wire(row.get("id", "")),
