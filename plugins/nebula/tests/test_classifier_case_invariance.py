@@ -107,3 +107,24 @@ def test_field_vocabulary_buckets_keep_exact_order_and_membership():
     for initial, words in cred._FIELD_BY_INITIAL.items():
         assert words == tuple(w for w in cred._FIELD_WORD_ORDER if w[0] == initial)
     assert {w for words in cred._FIELD_BY_INITIAL.values() for w in words} == set(cred._FIELD_WORD_ORDER)
+
+
+def test_casefold_never_flips_vocabulary_or_compound_names():
+    """Every field-vocabulary
+    word and the delimited/compound bases keep their classification under
+    random case spellings."""
+    rng = random.Random(20261120)
+
+    def spellings(word):
+        return [word.lower(), word.upper(), word.title(),
+                "".join(rng.choice((ch.lower(), ch.upper())) for ch in word)]
+
+    for word in cred._FIELD_WORD_ORDER:
+        expected = cred.classify_field(word.lower())
+        for variant in spellings(word):
+            assert cred.classify_field(variant) == expected, variant
+    for base in ("api-key", "service_password", "account.sid", "clientId",
+                 "api_key_name", "publicKey", "tokenCount", "secretKeyValue", "compass", "maxTokens"):
+        expected = cred.classify_field(base)
+        for variant in spellings(base):
+            assert cred.classify_field(variant) == expected, variant

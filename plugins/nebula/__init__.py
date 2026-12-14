@@ -59,8 +59,6 @@ def register(ctx):
         for name, description in (
             ('privacy-mask-placeholders', 'Work with masked PII, credential and path placeholders.'),
             ('redacted-output-handling', 'Handle responses passed through credential redaction.'),
-            ('nebula-plugin-setup', 'Set up, enable, roll back, and disable the nebula plugin.'),
-            ('nebula-plugin-debug', 'Debug and reproduce nebula Privacy Guard failures.'),
         ):
             path = skills_dir / name / 'SKILL.md'
             if not path.is_file():
