@@ -21,8 +21,7 @@ No provider keys, host credentials, live chat or installation changes are needed
 ## Deterministic results
 
 - Python: 15 contract tests defined across `tests/test_directive_contract.py`
-  (9) and `tests/test_listing_contract.py` (6), including exact balanced
-  directive output and invalid-title refusal controls.
+  (9) and `tests/test_listing_contract.py` (6).
 - React 19 DOM: 45 interaction tests defined in
   `tests/runtime/interaction.test.mjs` plus 7 photo tests in
   `photo.test.mjs` (52 total, matching the `npm test` count); zero skips in the last recorded run. Actual component code is compiled by
@@ -178,16 +177,22 @@ scope, not current live-host proof):
 - Chromium legacy smoke and photo browser: pinned parser, fake SDK
   atoms/composer at 320/390/1280; viewer boundary/zoom/close/owner switch,
   unsafe values and zero sends; not full Hermes or live model output.
-- Native-module and combined-v8 full-shell checks: actual host module graph /
-  isolated Hermes at 1280 and 390 with cached-image interception, touch
-  scroll, X/Escape focus restore, SDK-navigation close and saved reopen; not
-  real model generation, every action permutation, universal listener cleanup
-  or unpatched-core compatibility. A targeted probe sent an exact structured
-  form payload as a message in its owning session (scripted fake-provider
-  acknowledgment, not live-model proof); repeated reopen/close showed one
-  viewer and no page errors, which does not prove every listener is absent.
-  No earlier v7/v7.3 pass counts as combined-v8 acceptance, and the combined-v8
-  matrix belongs to its earlier bundle, not later rebuilds.
+- Native-module 10-group run (private v8 candidate): actual host
+  Markdown/SDK module graph with cached-image interception and separate
+  focus delta; not full shell or model selection.
+- Independent combined-v8 full-shell check: manual fixture in isolated
+  Hermes at desktop 1280 and mobile 390, all legacy types plus 2 photo
+  cards, real touch scroll, X/Escape exact opener focus, actual
+  SDK-navigation close and saved combined reopen; not real model
+  generation, every legacy action permutation, universal listener cleanup
+  or unpatched-core compatibility.
+
+A later combined-v8 probe sent an exact structured form payload as a
+message in its owning session (scripted fake-provider acknowledgment, not
+live-model proof); repeated reopen/close showed one viewer and no page
+errors, which does not prove every listener is absent. No earlier v7/v7.3
+pass counts as combined-v8 acceptance, and the combined-v8 matrix belongs
+to its earlier bundle, not later rebuilds.
 
 An independent targeted full-host smoke of a recorded bundle passed a/b photo
 order, legacy-title overflow at 1280, viewer Escape/X focus restore,
