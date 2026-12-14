@@ -231,6 +231,20 @@ STRUCTURE = frozenset({'role','type','id','name','model','tool_call_id','call_id
 VALUE_KEYS = {'default','example','examples','const','value'}
 AUTH_KEYS = frozenset({'authorization', 'proxy-authorization'})
 MARKER = '[GUARD_WITHHELD]'
+WITHHELD_PREFIX = '[OUTPUT_WITHHELD:'
+
+
+def withheld_marker(redacted):
+    """Carry the rule name from a native output marker into the guard marker.
+
+    Only the rule name travels: the marker never quotes the masked value, and a
+    marker with no usable rule falls back to the plain marker instead of raising.
+    """
+    if not isinstance(redacted,str) or not redacted.startswith(WITHHELD_PREFIX):
+        return MARKER
+    rule=redacted[len(WITHHELD_PREFIX):].split(']',1)[0].strip()
+    if not rule:return MARKER
+    return '[GUARD_WITHHELD:{0}]'.format(rule)
 JWT_MATERIAL = re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)?')
 COOKIE_HEADER = re.compile(r'(?im)^(?:Cookie|Set-Cookie)\s*:\s*[^\r\n]*[^\s=;]+=[^\s;]+')
 HEAD = re.compile(
@@ -554,7 +568,11 @@ class Guard:
         low=text.lower()
         if text.count('@')>256 or low.count('bearer')+low.count('basic')>256:return MARKER
         if re.search(r'<HG:',text,re.I) and any(m[0] not in s.entries for m in TOKEN.finditer(text)):
-            return MARKER
+            # A placeholder this session cannot resolve is debris from a transcript
+            # whose session map has expired, not a secret. Redact it and keep the
+            # turn alive: withholding the whole payload bricks the chat for good,
+            # because the token can never become resolvable again.
+            text=TOKEN.sub(lambda m:m[0] if m[0] in s.entries else "<redacted>",text)
         if re.search(r'<HG:',TOKEN.sub('',text),re.I):return MARKER
         protected=[]
         for m in TOKEN.finditer(text): protected.append(m.span())
@@ -704,9 +722,9 @@ class Guard:
                     if len(raw.encode('utf-8'))>2_097_152:return {'allow':False,'reason':'capacity'}
                     self.remaining=2_097_152
                     session=self.session(payload['session_id'])
-                    if re.search(r'<HG:',raw,re.I):
-                        tokens=TOKEN.findall(raw)
-                        if re.search(r'<HG:',TOKEN.sub('',raw),re.I) or any(t not in session.entries for t in tokens):return {'allow':False,'reason':'unknown_placeholder'}
+                    # Unresolvable placeholders are neutralised in text(), so denying
+                    # the whole turn here would only brick a chat that carries a token
+                    # from an expired session map.
                     snap=self._snapshot_session(session)
                     result=self.walk(request,session)
                     # Any unsupported field, malformed token, work cap, media or
@@ -814,7 +832,7 @@ class Guard:
                 redacted=redact_output(text)
                 if redacted is not None:
                     if redacted.startswith("[OUTPUT_WITHHELD:"):
-                        return MARKER
+                        return withheld_marker(redacted)
                     text=redacted
                 # Only local CLI may restore PII/paths. Credential values stay hidden.
                 # API/gateway recipients are not authenticated owner destinations here.
