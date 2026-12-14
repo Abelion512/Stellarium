@@ -11,24 +11,13 @@ on:
     types: [submitted, edited, dismissed]
   check_run:
     types: [completed]
-  # Re-evaluate after any workflow finishes and on a timer, so a late bot
-  # review or thread resolution cannot leave the gate stale.
-  workflow_run:
-    workflows:
-      - ci
-      - e2e
-      - CodeQL Advanced
-      - Dependency review
-      - labeler
-      - pr-body-check
-      - pr-review-tests
-      - pr-title
-      - Pylint
-      - Python package
-      - stronsium-proof-tests
-      - stronsium-proof
-      - Aero runtime
-    types: [completed]
+  # No workflow_run trigger on purpose. Every job in the required workflows
+  # already reports a check_run, and the review apps (SonarCloud, Kilo,
+  # Sourcery) only ever report checks, never a workflow run. The trigger added
+  # no information, only a second and uncancellable sweep of every open PR for
+  # each workflow completion, which starved the runner queue.
+  # A 15-minute timer still re-evaluates, so a late bot review or a resolved
+  # thread cannot leave the gate stale.
   schedule:
     - cron: "*/15 * * * *"
 
