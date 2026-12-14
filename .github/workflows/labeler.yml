@@ -18,6 +18,9 @@ jobs:
   label:
     # Dependabot PRs get a read-only GITHUB_TOKEN on pull_request_target, so a
     # size job cannot write labels either. Their labels come from dependabot.yml.
+    # This actor check only narrows the job: it grants no permission, no PR
+    # content is checked out or run here, and `dependabot[bot]` is a reserved
+    # GitHub identity. A wrong value costs a skipped or failed label run.
     if: github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     permissions:
