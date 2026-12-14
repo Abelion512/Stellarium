@@ -43,7 +43,8 @@ Plugin ownership labels are driven by each active plugin's
 paths such as CI, dependencies, documentation, and task templates:
 
 - `repo-tools`: shared workflow material under `.github/task-templates/`,
-  `.github/labeler.yml`, and `.github/dependabot.yml`.
+  `.github/labeler.yml`, `.github/plugin-docs-standard.md`, and
+  `.github/dependabot.yml`.
 
 Retired plugin IDs (`pii_mask_abelion`, `screen`, and
 `output-redact-abelion`) are migration identifiers, not active ownership
@@ -53,7 +54,10 @@ labels. Do not add new files or task routing rules under those paths.
 
 These definitions exist so triage applies labels consistently. They are
 applied deliberately by a human or triage job after looking at the change —
-never automatically from path globs (see above):
+never automatically from path globs (see above). These labels
+(`P0`–`P3` here; `cross-plugin` and `no-doc-needed` in the README policy
+checks) are defined in no labeler config in this repo; create them in
+repository Settings → Labels if absent before applying them:
 
 - `P0`: active breakage of the required privacy contract, a critical CI gate,
   or confirmed credential exposure.

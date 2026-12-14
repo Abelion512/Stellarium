@@ -74,7 +74,7 @@ Restart the process and start a new session.
 - Skills are registered through native `ctx.register_skill` and `register_system_prompt_section`. Older hosts without those APIs skip them; README alone is not automatic discovery.
 - Naming theme is cosmic/Latin (`nebula`, `nova`, `aurora`, ...). No `-abelion` suffixes, no external model-tier labels.
 - Test data is synthetic/local-only. No cloud accounts, no real credentials in tests. Public-known credential shapes are tested with fake bodies and must stay masked and non-restorable.
-- Every behavior change: edit the code, update the plugin's `plugins/nebula/docs/USAGE.md` status table and/or ideas docs, and add/change the matching test and/or E2E in the same commit. A behavior is "Proven" only when its E2E passes.
+- Every behavior change: edit the code, update the plugin's `plugins/nebula/docs/USAGE.md` status table, and add/change the matching test and/or E2E in the same commit. A behavior is "Proven" only when its E2E passes.
 
 ## Security and privacy rules for agents working here
 

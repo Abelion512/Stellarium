@@ -44,12 +44,12 @@ boxes = [
     ("3  refactor(ci)  82 files  +170 / -2,991", ["site, auto-fix, scaffold systems removed", "stale docs folded into survivors; gates kept"], "#fef3c7"),
 ]
 y = 96
-for name, lines, fill in boxes:
+for idx, (name, lines, fill) in enumerate(boxes):
     d.rounded_rectangle([48, y, W - 48, y + 128], radius=18, fill=fill, outline="#374151", width=2)
     d.text((76, y + 18), name, font=head, fill="#111827")
     for i, line in enumerate(lines):
         d.text((76, y + 58 + i * 30), line, font=small, fill="#374151")
-    if y + 128 < H - 60:
+    if idx < len(boxes) - 1:
         d.line([W // 2, y + 128, W // 2, y + 156], fill="#374151", width=3)
         d.polygon([(W // 2 - 9, y + 150), (W // 2 + 9, y + 150), (W // 2, y + 166)], fill="#374151")
     y += 156
