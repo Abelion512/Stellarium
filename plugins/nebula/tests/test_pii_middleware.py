@@ -9,8 +9,9 @@ from nebula.guard import PAREN_CRED_RE, PAREN_LABEL_RE, redact_output
 
 def test_paren_label_prefilter_matches_full_pattern():
     for label in ("app email", "pass email", "client id", "api key", "auth", "auth token",
-                  "access_token", "private_key", "secret_key",
-                  "webhook secret", "sudo password", "password nya", "passphrase", "pwd", "pw", "secrets",
+                  "access_token", "access token", "ACCESS-TOKEN", "private_key", "Private-Key",
+                  "secret_key", "SECRET KEY", "passphrase", "PassPhrase", "pwd", "PWD",
+                  "webhook secret", "sudo password", "password nya", "pw", "secrets",
                   "credentials", "token", "apikey", "email", "user name", "user", "apppass"):
         text = f"value one two ({label})"
         assert PAREN_CRED_RE.search(text), label
@@ -39,6 +40,12 @@ def _fake_redactor(monkeypatch, func):
 def test_paren_layer1_masks_with_working_redactor(monkeypatch):
     _fake_redactor(monkeypatch, lambda text: text)
     assert redact_output("admin (username) / hunter2 (password nya)") == "*** (username) *** (password nya)"
+
+
+def test_new_paren_labels_mask_end_to_end(monkeypatch):
+    _fake_redactor(monkeypatch, lambda text: text)
+    for label in ("access_token", "private_key", "secret_key", "passphrase", "pwd"):
+        assert redact_output(f"hunter2 ({label})") == f"*** ({label})", label
 
 
 def test_redact_output_invalid_text_is_withheld():

@@ -3,7 +3,7 @@
 Current Guard behavior: prose amounts in everyday separator forms stay
 unchanged; a bare 16+-digit numeric run is masked as PII on the outgoing
 request wire. The caller's request is never mutated. (The stateless
-stateless helper that also covered this was deleted; Guard is the
+helper that also covered this was deleted; Guard is the
 only masking engine now.)
 """
 

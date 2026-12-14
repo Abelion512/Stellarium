@@ -95,21 +95,25 @@ def redact_output(response_text: str, **kwargs) -> str | None:
             text = new_text
             changed = True
     # Layer 2: Hermes builtin redaction
+    native_changed = False
     try:
         from agent.redact import redact_sensitive_text
         redacted = redact_sensitive_text(text)
         if redacted != text:
             text = redacted
             changed = True
+            native_changed = True
     except ImportError:
         # Running outside Hermes (tests, standalone) — skip builtin
         return "[OUTPUT_WITHHELD:redactor_unavailable]"
     except Exception as exc:
         logger.warning("[guard] native redactor failed (%s)", type(exc).__name__)
         return "[OUTPUT_WITHHELD:redactor_failed]"
+    if n > 0:
+        logger.info("[guard] Redacted %d parenthetical pattern(s) in LLM response", n)
+    if native_changed:
+        logger.info("[guard] Native redactor changed LLM response")
     if changed:
-        if n > 0:
-            logger.info("[guard] Redacted %d parenthetical pattern(s) in LLM response", n)
         return text
     return None
 
