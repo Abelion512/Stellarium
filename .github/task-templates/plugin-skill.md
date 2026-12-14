@@ -65,3 +65,9 @@ If you are tempted to write a second "overview" skill that duplicates the first,
 ## Update discipline
 
 When the plugin behavior changes, update the skill in the same change. A skill that says one thing and the plugin does another is worse than no skill.
+
+## Skill-set coverage
+
+A plugin's skill set, taken together, should answer: how to create the plugin (template, manifest, dependencies, registry); how to use it (enable, config, disabled behavior, rollback); how to debug it (log points, replay, common denials, failed policy behavior); how to reproduce issues (disposable profile, synthetic inputs, loopback provider, E2E when applicable); how to test it (unit, integration/E2E, validation matrix, fixtures, known skipped paths); and any internal ops concern specific to the plugin (for example mask/session-map/restore behavior). If a skill would only be useful with another plugin or the wider repo involved, consider whether it belongs at the platform layer instead.
+
+Every meaningful behavior or operational concern needs an owner in `docs/` or `skills/`; if it matters enough to document in chat or a PR, it belongs in the plugin's own docs/skills. `docs/USAGE.md` must point at the skill set and say which skill covers which concern — do not leave skill coverage implicit.

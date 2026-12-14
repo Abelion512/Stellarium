@@ -97,11 +97,9 @@ class CredentialPublicValues(unittest.TestCase):
     def test_public_values_are_pinned_to_the_reviewed_paths(self):
         owned = {path: tuple(len(value) for value in values) for path, values in public_values().items()}
         self.assertEqual(sorted(owned), [
-            'plugins/aero/docs/PHOTO-VERIFICATION.md',
             'plugins/aero/tests/runtime/evidence/photo-response.md',
             'plugins/aero/tests/runtime/photo-fixtures.mjs',
         ])
-        self.assertEqual(owned['plugins/aero/docs/PHOTO-VERIFICATION.md'], (64, 64, 64))
         for path in ('plugins/aero/tests/runtime/photo-fixtures.mjs', 'plugins/aero/tests/runtime/evidence/photo-response.md'):
             self.assertEqual(len(public_values()[path]), 1)
             self.assertTrue(public_values()[path][0].startswith('https://assets.raspberrypi.com/'))
