@@ -32,6 +32,11 @@ def run(corpus: str):
                           capture_output=True, text=True, check=False)
 
 
+def run_bytes(corpus: bytes):
+    return subprocess.run([sys.executable, str(SCRIPT)], input=corpus,
+                          capture_output=True, check=False)
+
+
 def corpus_text(*rows):
     return "".join(json.dumps(row) + "\n" for row in (rows or (RETIRED_ROW,)))
 
@@ -102,6 +107,13 @@ def test_a_malformed_line_names_itself_and_writes_nothing():
     assert result.returncode != 0
     assert "corpus line 2 is not JSON" in result.stderr
     assert "results: " not in result.stderr
+
+
+def test_invalid_utf8_names_itself_and_writes_nothing():
+    result = run_bytes(corpus_text().encode() + b"\xff\xfe\n")
+    assert result.returncode != 0
+    assert b"corpus is not valid UTF-8" in result.stderr
+    assert b"results: " not in result.stderr
 
 
 def test_empty_stdin_is_refused():
