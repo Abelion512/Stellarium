@@ -96,8 +96,7 @@ The locked React suite covers state, negative controls and exact action payloads
 The Chromium smoke uses the unmodified pinned host parser, real React DOM and
 Aero, with a fake SDK bridge. It exercises the eight original kinds (wizard, status, trace, compare, form, choice, flow, chart; interview, quiz, table and map are covered by the React DOM suite only), form edits, owner
 routing, refusal, reload persistence, owner isolation, trace expansion and 390px
-overflow, and emits screenshots/report. See `docs/VERIFICATION.md` for scope and
-`live/README.md` for the optional live-host smoke, which creates a real session.
+overflow, and emits screenshots/report. See `docs/VERIFICATION.md` for scope and limits.
 A deterministic parser/renderer pass is not a live provider's autonomous skill
 selection test. The earlier five-kind baseline has a bounded live wizard smoke. New choice/flow/chart
 kinds are deterministic-only until a separately authorized live smoke is run.
@@ -112,11 +111,11 @@ explicit choice submit. A picture alone is not evidence of better comprehension.
 
 ## Contributor reference workflow
 
-Reference observations, sanitized improvement records and patch templates live in [the experiment guide](../../experiments/intelligent-ui-reference/README.md). The [manual contributor skill](../../.plugins/intelligent-ui-reference/SKILL.md) does not change runtime registration. These are pending UI references, not new accepted Aero behavior.
+Reference observations, sanitized improvement records and patch templates live in [the intelligent UI reference](docs/intelligent-ui-reference.md). That reference does not change runtime registration. These are pending UI references, not new accepted Aero behavior.
 
 
 ## Photo cards
 
 `visualcard` and `visualcards` add image-above-title cards while preserving all twelve `ui` kinds. Image clicks open a photo/source-only viewer; title and body clicks open a detail dialog; the image itself loads only after its load button is pressed. New authored source lives in `desktop/src/`. `desktop/plugin.js` is the reproducible bundle: from `tests/runtime`, run `npm ci`, then `npm run build:plugin`. Tests verify the committed bundle matches this source. Install only one Aero plugin instance.
 
-Photos load from validated HTTPS URLs with no referrer. This is external media loading, unlike the original text-only `ui` contract. It does not fetch price/availability/place data or supply a map. Both fixture cards explicitly use the same family illustration, not verified variant photos. Prices remain unverified. See [photo verification and remaining gaps](docs/PHOTO-VERIFICATION.md).
+Photos load from validated HTTPS URLs with no referrer. This is external media loading, unlike the original text-only `ui` contract. It does not fetch price/availability/place data or supply a map. Both fixture cards explicitly use the same family illustration, not verified variant photos. Prices remain unverified. See [photo verification and remaining gaps](docs/VERIFICATION.md).
