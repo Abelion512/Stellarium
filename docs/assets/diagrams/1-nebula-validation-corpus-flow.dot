@@ -1,0 +1,28 @@
+digraph validation_corpus {
+ graph [rankdir=TB,bgcolor="white",pad="0.3",nodesep="0.5",ranksep="0.5",label="Closing the open SonarCloud findings: what moves where",labelloc=t,fontname="Helvetica",fontsize=22];
+ node [shape=box,style="rounded,filled",fillcolor="#f6f8fa",color="#d0d7de",fontname="Helvetica",fontsize=14,margin="0.2,0.13"];
+ edge [color="#57606a",fontname="Helvetica",fontsize=11];
+
+ subgraph cluster_before {
+  label="Before";fontname="Helvetica";fontsize=17;color="#d0d7de";style="rounded";
+  b_arg [label="Corpus path from argv\n(or a fixed /tmp default)",fillcolor="#fff8c5"];
+  b_read [label="Two reads of that path\nread_text() parses, read_bytes() hashes",fillcolor="#fff8c5"];
+  b_out [label="Writes /tmp/exact-matrix-results.json\na name any local user can pre-create",fillcolor="#fff8c5"];
+  b_arg -> b_read -> b_out;
+ }
+
+ subgraph cluster_after {
+  label="This PR: run_matrix.py";fontname="Helvetica";fontsize=17;color="#d0d7de";style="rounded";
+  a_in [label="Corpus on stdin\nno path reaches the filesystem call",fillcolor="#dafbe1"];
+  a_read [label="One read: sha256 and rows\ncome from the same bytes",fillcolor="#dafbe1"];
+  a_out [label="mkdtemp() 0700 directory\npath printed as results: <path>",fillcolor="#dafbe1"];
+  a_in -> a_read -> a_out;
+ }
+
+ subgraph cluster_ci {
+  label="This PR: ci.yml:377";fontname="Helvetica";fontsize=17;color="#d0d7de";style="rounded";
+  c_before [label="curl -sSfL\nfollows a redirect to plain HTTP",fillcolor="#fff8c5"];
+  c_after [label="--proto '=https' --proto-redir '=https'\nthe flags e2e.yml already uses",fillcolor="#dafbe1"];
+  c_before -> c_after [label="refuses the downgrade"];
+ }
+}
