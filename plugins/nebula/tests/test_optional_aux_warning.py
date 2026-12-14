@@ -33,9 +33,9 @@ class Context:
 
 @pytest.fixture(autouse=True)
 def reset_warning_flag():
-    nebula._stock_warned = False
+    nebula._stock_warned = set()
     yield
-    nebula._stock_warned = False
+    nebula._stock_warned = set()
 
 
 def fake_agent(monkeypatch, required_value):

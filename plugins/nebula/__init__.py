@@ -4,7 +4,7 @@ import logging
 from .guard import GUARD
 
 logger = logging.getLogger(__name__)
-_stock_warned = False
+_stock_warned = set()
 
 
 def _core_required() -> bool:
@@ -29,9 +29,8 @@ def register(ctx):
     ctx.register_hook('transform_llm_output',GUARD.output,hold_stream=True)
     ctx.register_hook('on_session_end',GUARD.close)
     if not _core_required():
-        global _stock_warned
         if not _stock_warned:
-            _stock_warned = True
+            _stock_warned.add(True)
             logger.warning(
                 "Nebula optional mode: auxiliary/title provider calls are NOT guarded "
                 "without the pinned required-policy core. Enable required mode with "
