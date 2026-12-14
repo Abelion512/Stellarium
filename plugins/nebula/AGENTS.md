@@ -4,16 +4,12 @@ Plugin-specific guide. Repo-wide rules (PRs, CI, adding plugins) live in [the ro
 
 ## Files
 
-- `guard.py` — session-local guard: `<HG:...>` mapping, request walk, `required_policy`, `tool_request`, `output`.
-- `pii_middleware.py` — optional `llm_request` middleware: sensitivity levels, copy-on-write masking.
-- `output_redact.py` — `transform_llm_output` hook: parenthetical credential pattern + native Hermes redactor.
+- `guard.py` — session-local guard: `<HG:...>` mapping, request walk, `required_policy`, `tool_request`, `output` (incl. parenthetical-credential output redaction via the native Hermes redactor).
 - `_credentials.py` — field-name + vendor-prefix secret detection.
-- `_patterns.py` — shared prose parenthetical credential patterns.
-- `skills/` — four registered skills: `privacy-mask-placeholders`, `redacted-output-handling`, `nebula-plugin-setup`, `nebula-plugin-debug`.
-- `docs/` — `USAGE.md`, `VALIDATION.md`, `PLUGIN_IDEAS.md`, `PLUGIN_SKILLS.md`.
+- `skills/` — two registered skills: `privacy-mask-placeholders`, `redacted-output-handling`.
+- `docs/` — `USAGE.md`, `VALIDATION.md`.
 - `tests/` — standalone plugin tests.
 - `e2e/` — real-host E2E with loopback provider.
-- `validation/` — historical imported adversarial matrix; legacy evidence only, not current CI passes.
 
 ## What it does
 

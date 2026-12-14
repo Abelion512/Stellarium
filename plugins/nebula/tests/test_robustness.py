@@ -3,8 +3,6 @@
 Each test names a production behavior; none invent detection coverage.
 """
 import builtins
-import importlib
-import json
 import types
 from nebula.guard import Guard, MARKER
 from nebula import register
@@ -37,24 +35,14 @@ def test_close_accepts_unhashable_session_identity_without_raising():
     assert 'keepme' in g.sessions
 
 
-def test_pii_middleware_walk_failure_never_returns_original_request(monkeypatch):
-    pii = importlib.import_module('nebula.pii_middleware')
-    request = {'messages': [{'role': 'user', 'content': 'api_key=SuperSecretValue99'}]}
-    def boom(*args, **kwargs):
-        raise RuntimeError('synthetic')
-    monkeypatch.setattr(pii, '_mask_obj', boom)
-    monkeypatch.setattr(pii, 'mask_content', lambda text: ('NOT-JSON', 1))
-    result = pii.pii_middleware(request)
-    assert result is not None
-    assert result.get('request') != request
-    assert 'SuperSecretValue99' not in json.dumps(result)
-
-
-def test_mask_value_for_key_handles_numeric_secret_values():
-    from nebula._credentials import mask_value_for_key
-    assert mask_value_for_key('api_key', 12345) == ('[REDACTED]_SECRET_FIELD', 1)
-    assert mask_value_for_key('note', 12345) == (12345, 0)
-    assert mask_value_for_key('api_key', None) == (None, 0)
+def test_numeric_secret_values_masked_through_guard_walk():
+    guard = Guard()
+    session = guard.session('numeric-walk')
+    out = guard.walk({'api_key': 12345, 'note': 12345, 'flag': True, 'empty': None}, session)
+    assert out['note'] == 12345 and out['flag'] is True and out['empty'] is None
+    assert out['api_key'] != 12345 and '<HG:' in out['api_key']
+    entry = next(iter(session.entries.values()))
+    assert entry.kind == 'SECRET' and entry.value == '12345'
 
 
 def test_register_survives_and_logs_skill_registration_failure(caplog):
