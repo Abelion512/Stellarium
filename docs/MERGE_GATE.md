@@ -9,7 +9,7 @@ A single check named `merge-gate` is published on every open PR that targets `ma
 - at least one human approval exists, excluding the PR author and bots;
 - the PR is not a draft and has no merge conflict.
 
-The workflow `.github/workflows/merge-gate.yml` runs on PR changes, review events, check completions, related workflow completions and a 15-minute timer. It evaluates the PR head SHA and publishes the result with the Checks API.
+The workflow `.github/workflows/merge-gate.yml` runs on PR changes, review events, check completions and a 15-minute timer. It does not subscribe to `workflow_run`: every job in the required workflows reports a check run, and the review apps report only checks, so the workflow-level trigger added a second, uncancellable sweep of every open PR per completion. The one case `check_run` does not cover is a `pull_request_target` check run on a fork PR, which reports the base SHA and so matches no open PR; the 15-minute timer re-evaluates those. It evaluates the PR head SHA and publishes the result with the Checks API.
 
 ## Required repository configuration
 
