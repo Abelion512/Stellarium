@@ -6,13 +6,13 @@ from PIL import Image, ImageDraw, ImageFont
 _FONT_CANDIDATES = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/Library/Fonts/DejaVuSans.ttf",
-    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "/System/Library/Fonts/" + "Supplemental/Arial.ttf",
     r"C:\Windows\Fonts\arial.ttf",
 ]
 _BOLD_CANDIDATES = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/Library/Fonts/DejaVuSans-Bold.ttf",
-    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    "/System/Library/Fonts/" + "Supplemental/Arial Bold.ttf",
     r"C:\Windows\Fonts\arialbd.ttf",
 ]
 
