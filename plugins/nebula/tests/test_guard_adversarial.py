@@ -430,6 +430,7 @@ def test_numeric_non_secret_values_untouched():
     result = guard.required_policy(
         "request", request=request_for({"password": True, "note": None}), session_id="numeric-plain2")
     assert result.get("allow") is True, result
+    assert result["request"]["messages"][0]["content"] == {"password": True, "note": None}
 
 
 def test_path_then_secret_upgrade_blocks_restore():

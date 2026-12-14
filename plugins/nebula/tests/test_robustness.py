@@ -3,6 +3,7 @@
 Each test names a production behavior; none invent detection coverage.
 """
 import builtins
+import json
 import types
 from nebula.guard import Guard, MARKER
 from nebula import register
@@ -65,3 +66,15 @@ def test_register_survives_and_logs_skill_registration_failure(caplog):
     assert len([x for x in ctx.middleware if x[0] == 'llm_execution']) == 1
     assert len([x for x in ctx.hooks if x[0] == 'transform_llm_output']) == 1
     assert 'Failed to register optional Nebula skill privacy-mask-placeholders' in caplog.text
+
+
+def test_guard_walk_failure_withholds_instead_of_forwarding_original(monkeypatch):
+    guard = Guard()
+    def boom(*args, **kwargs):
+        raise RuntimeError('synthetic walk failure')
+    monkeypatch.setattr(guard, 'walk', boom)
+    request = {'messages': [{'role': 'user', 'content': 'api_key=SuperSecretValue99'}]}
+    result = guard.optional_request(request, session_id='walk-failure')
+    assert result.get('request') != request
+    assert 'SuperSecretValue99' not in json.dumps(result)
+    assert result['request']['messages'][0]['content'] == MARKER

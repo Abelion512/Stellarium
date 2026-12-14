@@ -61,7 +61,7 @@ DISCORD_TOKEN = re.compile(r"\b[MNO][A-Za-z0-9_\-]{23,25}\.[A-Za-z0-9_\-]{6}\.[A
 # "the secret" can never become a label.
 _WORD = r"[A-Za-z](?:[A-Za-z0-9_.\-/]|%(?:25)?(?:5[Ff]|2[DdEe])){1,63}"  # %5F / %2D / %2E: URL-encoded _ - .
 _VALUE = (r"(?:\"[^\"\n]*\"|'[^'\n]*'"  # quoted scalar: whole, spaces and length included
-          r"|\$\{[^}]*\}[^\s\"',;&<>{}\[\]()]*"  # env ref (complete ones skip in _mask_scalar)
+          r"|\$\{[^}]*\}[^\s\"',;&<>{}\[\]()]*"  # env ref (complete ones skip via _secret_skip)
           r"|<[^<>\n]*>|\[[^\[\]\n]*\]"  # <secret> / [secret]; placeholders stay via _looks_like_reference
           r"|[^\s\"',;&<>{}\[\]()/$=][^\s\"',;&<>{}\[\]()]*)")
 
