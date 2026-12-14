@@ -213,7 +213,8 @@ def _pending():
     path = review_queue._pending_path()  # pylint: disable=protected-access
     if not path.is_file():
         return []
-    return [json.loads(line)['session'] for line in path.read_text(encoding='utf-8').splitlines() if line.strip()]
+    return [json.loads(line).get('session') or json.loads(line)['record']
+            for line in path.read_text(encoding='utf-8').splitlines() if line.strip()]
 
 
 def test_a_failed_purge_is_retried_on_the_next_operation(monkeypatch):
@@ -301,6 +302,19 @@ def test_a_huge_position_does_not_kill_the_cards_endpoint():
     assert len(review_ui.cards()) == 2
 
 
+def test_a_boolean_position_falls_back_to_the_file_index():
+    path = review_queue.queue_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+    rows = [{'id': 'row%d' % index, 'pos': index, 'ts': now, 'span': 'x', 'rule': 'email'}
+            for index in range(5)]
+    rows.append({'id': 'bool', 'pos': True, 'ts': now, 'span': 'y', 'rule': 'phone'})
+    path.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
+    # float(True) is 1.0, which would put the last row second; the fallback keeps it last.
+    assert [row['id'] for row in review_queue.records()][-1] == 'bool'
+    assert [row['id'] for row in review_queue.records()][:5] == ['row%d' % index for index in range(5)]
+
+
 def test_a_failed_rollback_purge_is_deferred(monkeypatch):
     guard = Guard()
     session = guard.session('rollback')
@@ -313,11 +327,31 @@ def test_a_failed_rollback_purge_is_deferred(monkeypatch):
 
     monkeypatch.setattr(review_queue, '_write', broken_write)
     guard._restore_session(session, snapshot)  # pylint: disable=protected-access
-    assert session.nonce in _pending(), 'a purge that failed must be written down'
+    assert _pending(), 'a purge that failed must be written down'
 
     monkeypatch.setattr(review_queue, '_write', working_write)
     review_queue.purge_expired()
     assert _rows() == []
+
+
+def test_a_failed_rollback_defers_only_the_rolled_back_record(monkeypatch):
+    guard = Guard()
+    session = guard.session('live')
+    kept = guard._record(session, kind='PII', rule='email', value='kept@b.test')  # pylint: disable=protected-access
+    snapshot = guard._snapshot_session(session)  # pylint: disable=protected-access
+    rolled = guard._record(session, kind='PII', rule='phone', value='0812-3456-7890')  # pylint: disable=protected-access
+    working_write = review_queue._write  # pylint: disable=protected-access
+
+    def broken_write(path, rows):
+        raise OSError('disk gone')
+
+    monkeypatch.setattr(review_queue, '_write', broken_write)
+    guard._restore_session(session, snapshot)  # pylint: disable=protected-access
+    assert _pending() == [rolled], 'only the rolled-back id is deferred, not the session'
+
+    monkeypatch.setattr(review_queue, '_write', working_write)
+    review_queue.purge_expired()
+    assert [row['id'] for row in _rows()] == [kept], 'the row staged before the snapshot stays' 
 
 
 def test_a_bad_stamp_never_puts_infinity_on_the_wire():
