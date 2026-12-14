@@ -176,6 +176,16 @@ def _pending_path() -> Path:
     return queue_path().with_name("pending.jsonl")
 
 
+def _purge_id(path: Path, record_id: str) -> int:
+    """Drop one record by id; the caller holds the lock."""
+    rows = _read(path)
+    keep = [row for row in rows if row.get("id") != record_id]
+    if len(keep) == len(rows):
+        return 0
+    _write(path, keep)
+    return len(rows) - len(keep)
+
+
 def _purge_rows(path: Path, session: str) -> int:
     """Drop one session's rows; the caller holds the lock."""
     rows = _read(path)
@@ -201,7 +211,11 @@ def _forget_pending(pending_path: Path, session: str) -> None:
 def _position(row: dict, fallback: int) -> float:
     """Sort key for one row: its recorded position, or its file index when unusable."""
     try:
-        value = float(row.get("pos", fallback))
+        raw = row.get("pos", fallback)
+        if isinstance(raw, bool):
+            # JSON true is not a position: float(True) would put the row first.
+            raise TypeError("bool position")
+        value = float(raw)
     except (TypeError, ValueError, OverflowError):
         # A hand-edited pos can be a 401-digit integer, which float() refuses to convert.
         return float(fallback)
@@ -309,6 +323,30 @@ def record(
         return None
 
 
+def defer_record(record_id: str) -> bool:
+    """Write one record purge down so a failed rewrite can be retried by id.
+
+    A rollback knows the exact ids it staged, so it defers those and not the whole
+    session: the rows the session staged before the snapshot stay where they are.
+    """
+    try:
+        if not record_id:
+            return False
+        with _locked(queue_path()):
+            pending_path = _pending_path()
+            rows = [row for row in _read(pending_path) if row.get("session") or row.get("record")]
+            if any(row.get("record") == record_id for row in rows):
+                return True
+            rows.append({"record": record_id})
+            if len(rows) > MAX_PENDING:
+                _write(pending_path, rows[-MAX_PENDING:])
+            else:
+                _append_json(pending_path, {"record": record_id})
+            return True
+    except Exception:
+        return False
+
+
 def defer_purge(session: str) -> bool:
     """Write a session purge down so it survives a failed rewrite and can be retried.
 
@@ -345,18 +383,22 @@ def flush_pending() -> int:
     try:
         with _locked(queue_path()):
             pending_path = _pending_path()
-            sessions = [row["session"] for row in _read(pending_path) if row.get("session")]
-            if not sessions:
+            pending = [row for row in _read(pending_path) if row.get("session") or row.get("record")]
+            if not pending:
                 return 0
             queue = queue_path()
             finished = 0
             remaining = []
-            for session in sessions:
+            for entry in pending:
                 try:
-                    _purge_rows(queue, session)
+                    if entry.get("record"):
+                        _purge_id(queue, entry["record"])
+                    else:
+                        _purge_rows(queue, entry["session"])
                     finished += 1
                 except Exception:
-                    remaining.append({"session": session})
+                    remaining.append({"record": entry["record"]} if entry.get("record")
+                                     else {"session": entry["session"]})
             if remaining:
                 _write(pending_path, remaining)
             else:
