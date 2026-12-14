@@ -35,13 +35,13 @@ head = _font(_BOLD_CANDIDATES, 25)
 body = _font(_FONT_CANDIDATES, 21)
 small = _font(_FONT_CANDIDATES, 19)
 
-d.text((48, 28), "Deletion PR: 3 domain commits on main", font=title, fill="#111827")
+d.text((48, 28), "Deletions PR: stacked on workflow-first (#94)", font=title, fill="#111827")
 
 boxes = [
-    ("origin/main  (base, tree identical to audited base)", ["3 deletion commits: 153 files, +783 / -7,421 (net -6,638), plus this diagram"], "#e5e7eb"),
+    ("workflow-first  (PR-A; merge #94 first)", ["150 files changed on this branch (net about -6,500 lines), plus this diagram update"], "#e5e7eb"),
     ("1  refactor(nebula)  41 files  +372 / -3,989", ["dead pii_middleware + credentials chain removed", "review queue/UI removed; tests retargeted to Guard"], "#dbeafe"),
     ("2  refactor(aero)  24 files  +220 / -414", ["stale evidence docs, live/ smoke, PNGs removed", "photo verification merged into VERIFICATION.md"], "#dcfce7"),
-    ("3  refactor(ci)  88 files  +191 / -3,018", ["site, auto-fix, scaffold systems removed", "stale docs folded into survivors; gates kept"], "#fef3c7"),
+    ("3  refactor(ci)  82 files  +170 / -2,991", ["site, auto-fix, scaffold systems removed", "stale docs folded into survivors; gates kept"], "#fef3c7"),
 ]
 y = 96
 for name, lines, fill in boxes:
