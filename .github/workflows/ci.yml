@@ -391,6 +391,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.14"
@@ -435,3 +436,34 @@ jobs:
           python .github/scripts/check_change_coverage.py
           python .github/scripts/check_cross_plugin.py
           python -m pytest .github/scripts/test_no_secret_literals.py -q
+
+  # Python 3.11 leg of the former python-package build job (deleted in the
+  # deletion PR): the flake8 gate and .github/scripts suite on 3.11. The
+  # 3.14 leg runs in doc-and-manifest-lint above with identical commands.
+  script-tests-311:
+    if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: |
+            .github/workflows/ci.yml
+            plugins/**/plugin.yaml
+            plugins/**/plugin-requirements.txt
+            plugins/**/requirements*.txt
+      - name: pip install pyyaml, pytest, flake8 and packaging
+        run: python -m pip install --only-binary ':all:' flake8==7.3.0 pytest==9.1.1 pyyaml==6.0.3 packaging==26.3
+      - name: Lint with flake8
+        run: |
+          flake8 plugins .github/scripts --count --select=E9,F63,F7,F82 --show-source --statistics
+          flake8 plugins .github/scripts --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
+      - name: Test with pytest
+        env:
+          PYTHONPATH: ${{ github.workspace }}/.github/scripts
+        run: |
+          pytest .github/scripts
