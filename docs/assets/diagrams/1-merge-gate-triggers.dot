@@ -19,7 +19,7 @@ digraph merge_gate_triggers {
  }
 
  gate [label="merge gate\nevaluates the head SHA and publishes\none check named merge-gate",fillcolor="#ddf4ff"];
- reads [label="reads: 8 required checks, app checks\n(SonarCloud, Kilo, Sourcery), approvals, threads",fillcolor="#f6f8fa"];
+ reads [label="reads: 19 expected checks\n16 workflow checks + SonarCloud, Kilo, Sourcery,\nplus approvals and threads",fillcolor="#f6f8fa"];
 
  k1 -> gate; k2 -> gate; k3 -> gate; k4 -> gate;
  r2 -> gate [style=dashed,label="  21 of 25 runs  ",fontcolor="#57606a"];

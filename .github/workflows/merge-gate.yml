@@ -13,11 +13,13 @@ on:
     types: [completed]
   # No workflow_run trigger on purpose. Every job in the required workflows
   # already reports a check_run, and the review apps (SonarCloud, Kilo,
-  # Sourcery) only ever report checks, never a workflow run. The trigger added
-  # no information, only a second and uncancellable sweep of every open PR for
-  # each workflow completion, which starved the runner queue.
-  # A 15-minute timer still re-evaluates, so a late bot review or a resolved
-  # thread cannot leave the gate stale.
+  # Sourcery) only ever report checks, never a workflow run, so the trigger
+  # mostly duplicated work: one extra evaluation per workflow completion, and
+  # because cancel-in-progress is false for that event each one queued as a
+  # sweep of every open PR. One case is left to the timer below: a check_run
+  # from a pull_request_target workflow on a fork PR reports the base SHA, so it
+  # matches no open PR and only the 15-minute sweep re-evaluates it. That sweep
+  # cannot publish a green for a head it has not seen.
   schedule:
     - cron: "*/15 * * * *"
 
