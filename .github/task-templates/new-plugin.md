@@ -2,7 +2,7 @@
 
 Use this when adding a plugin folder that will live under `plugins/<id>/` and be shipped by this monorepo. Adapt the names; do not leave obvious placeholders like `<plugin>` in the final commit.
 
-Create the folder skeleton below by hand, add the matching `hermes.json` entry and the README row, and pick the name only from `docs/title-reference.md`. Fill every part of the skeleton before opening the PR; the template does not make a plugin complete.
+Create the folder skeleton below by hand, add the matching `hermes.json` entry (`hermes.json` is the single catalog source; there is no README plugin table), and pick the name only from `docs/title-reference.md`. Fill every part of the skeleton before opening the PR; the template does not make a plugin complete.
 
 ## 1. Decide the stable identifier first
 

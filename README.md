@@ -34,10 +34,15 @@ Every workflow pins third-party actions to full commit SHAs and declares explici
 | `pylint.yml` | Errors and warnings in Python files changed by the PR; legacy debt is not re-litigated. |
 | `pr-title.yml`, `pr-body-check.yml` | Conventional PR titles and a substantive rationale/verification body. |
 | `stronsium-proof.yml` | Produces bounded proof data from the pinned default-branch producer; it never checks out PR code. |
+| `aero-runtime.yml` | Aero JS runtime tests and browser harnesses on PRs and pushes to `main`. |
+| `labeler.yml` | Path-based PR labels from the base-branch config; creates missing labels. |
+| `merge-gate.yml` | Evaluates required checks and reviews for the enforced `main` branch and publishes the `merge-gate` check. |
+| `release.yml` | Tag-driven GitHub Release creation after validating the tag against `hermes.json`. |
+| `stronsium-proof-tests.yml` | Offline unit tests for the proof producer on changes under `.github/stronsium/` or the proof workflows. |
 
 Every workflow under `.github/workflows/` must pin each third-party action to a full 40-character commit SHA (no tags or branches), declare explicit `permissions` at workflow or job level, and avoid `pull_request_target` unless the workflow never checks out or executes PR code. Audit command (run from the checkout under review): `git grep -n "uses:" -- .github/workflows` — every hit must resolve to a commit, not a mutable ref.
 
-Audit result: no unpinned actions and no `write-all` token. The only write scopes are `labeler` (creating/syncing labels), `release` (creating a release), and CodeQL's `security-events: write`. `labeler` and `stronsium-proof` use `pull_request_target`; neither runs PR code (labeler checks out the base branch sparsely with `persist-credentials: false`, the proof producer runs only default-branch code). `pr-body-check.yml` and `pr-title.yml` run code from the PR head under `pull_request`, so a PR can weaken its own body/title check — they are review aids, not a security boundary. Confirm in repository settings that the default token policy is read-only, since every workflow declaring explicit permissions is the current defense for future files.
+Audit result: no unpinned actions and no `write-all` token. Write scopes are `labeler` (`pull-requests: write` and `issues: write` on its job, to apply and create labels), `release` (`contents: write` on its job, to create the GitHub Release), CodeQL's `security-events: write`, and `merge-gate` (`checks: write`, to publish the merge-gate check). `labeler`, `stronsium-proof`, and `merge-gate` use `pull_request_target`; none checks out or executes PR code (labeler and merge-gate check out base-branch files only with `persist-credentials: false`; the proof producer runs only default-branch code and reads the PR through the API). `pr-body-check.yml` and `pr-title.yml` run code from the PR head under `pull_request`, so a PR can weaken its own body/title check — they are review aids, not a security boundary. Confirm in repository settings that the default token policy is read-only, since every workflow declaring explicit permissions is the current defense for future files.
 
 Local equivalent for one plugin:
 

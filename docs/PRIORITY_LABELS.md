@@ -42,9 +42,6 @@ Plugin ownership labels are driven by each active plugin's
 `plugins/<id>/.github/labels.yml`. The repo-level labeler handles shared
 paths such as CI, dependencies, documentation, and task templates:
 
-- `nebula`: the active Privacy Guard plugin under `plugins/nebula/`.
-- `plugins`: generic ownership for newly added plugin folders before a
-  plugin-specific label is defined.
 - `repo-tools`: shared workflow material under `.github/task-templates/`,
   `.github/labeler.yml`, and `.github/dependabot.yml`.
 
