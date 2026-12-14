@@ -48,7 +48,7 @@ def test_space_separated_label_is_masked():
                  f"openai api key: {FAKE}", f"api/key={FAKE}",
                  f"**api_key**: {FAKE}"):
         out = assert_masked(line)
-        assert out.startswith(line.split(FAKE)[0]), (line, out)
+        assert re.fullmatch(re.escape(line.split(FAKE)[0]) + _TOKEN.pattern, out), (line, out)
 
 
 def test_session_credential_names_are_classified():
