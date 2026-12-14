@@ -108,7 +108,8 @@ def redact_output(response_text: str, **kwargs) -> str | None:
         logger.warning("[guard] native redactor failed (%s)", type(exc).__name__)
         return "[OUTPUT_WITHHELD:redactor_failed]"
     if changed:
-        logger.info("[guard] Redacted %d parenthetical pattern(s) in LLM response", n)
+        if n > 0:
+            logger.info("[guard] Redacted %d parenthetical pattern(s) in LLM response", n)
         return text
     return None
 
