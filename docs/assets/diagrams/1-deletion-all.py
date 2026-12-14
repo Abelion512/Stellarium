@@ -1,15 +1,34 @@
 """Render the deletion PR overview diagram (1-deletion-all.png)."""
+from pathlib import Path
+
 from PIL import Image, ImageDraw, ImageFont
 
-FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+_FONT_CANDIDATES = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/Library/Fonts/DejaVuSans.ttf",
+    r"C:\Windows\Fonts\arial.ttf",
+]
+_BOLD_CANDIDATES = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/Library/Fonts/DejaVuSans-Bold.ttf",
+    r"C:\Windows\Fonts\arialbd.ttf",
+]
+
+
+def _font(candidates, size):
+    for candidate in candidates:
+        if Path(candidate).exists():
+            return ImageFont.truetype(candidate, size)
+    return ImageFont.load_default()
+
+
 W, H = 1280, 760
 img = Image.new("RGB", (W, H), "white")
 d = ImageDraw.Draw(img)
-title = ImageFont.truetype(BOLD, 34)
-head = ImageFont.truetype(BOLD, 25)
-body = ImageFont.truetype(FONT, 21)
-small = ImageFont.truetype(FONT, 19)
+title = _font(_BOLD_CANDIDATES, 34)
+head = _font(_BOLD_CANDIDATES, 25)
+body = _font(_FONT_CANDIDATES, 21)
+small = _font(_FONT_CANDIDATES, 19)
 
 d.text((48, 28), "Deletion PR: 3 domain commits on main", font=title, fill="#111827")
 
@@ -30,6 +49,6 @@ for name, lines, fill in boxes:
         d.polygon([(W // 2 - 9, y + 150), (W // 2 + 9, y + 150), (W // 2, y + 166)], fill="#374151")
     y += 156
 
-d.text((48, H - 34), "Guard runtime, aero bundle, contract/merge gates: kept unchanged.", font=body, fill="#111827")
-img.save(__file__.rsplit("/", 1)[0] + "/1-deletion-all.png")
+d.text((48, H - 34), "Guard masking logic and aero bundle kept; merge_gate source list updated.", font=body, fill="#111827")
+img.save(Path(__file__).with_name("1-deletion-all.png"))
 print("wrote 1-deletion-all.png")
