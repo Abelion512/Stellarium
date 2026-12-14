@@ -44,10 +44,13 @@ PAREN_CRED_RE = re.compile(
     r"  |client[ _-]?(?:id|secret)"
     r"  |api[ _-]?(?:key|secret)"
     r"  |auth[ _-]?(?:token|key)?"
+    r"  |access[ _-]?token"
+    r"  |private[ _-]?key"
+    r"  |secret[ _-]?key"
     r"  |webhook[ _-]?secret"
     r"  |sudo[ _-]?password"
     r"  |password\s+nya"
-    r"  |password|pass|pw"
+    r"  |password|passphrase|pass|pwd|pw"
     r"  |secret(?:s)?"
     r"  |credentials?"
     r"  |token"
@@ -64,8 +67,9 @@ PAREN_CRED_RE = re.compile(
 # Cheap pre-filter: PAREN_CRED_RE can only match when a "(label)" annotation exists.
 PAREN_LABEL_RE = re.compile(
     r"\(\s*(?:app[ _-]?(?:email|pass)|pass[ _-]?email|client[ _-]?(?:id|secret)"
-    r"|api[ _-]?(?:key|secret)|auth|webhook[ _-]?secret|sudo[ _-]?password"
-    r"|password|pass|pw|secret|credential|token|apikey|email|user|apppass)",
+    r"|api[ _-]?(?:key|secret)|auth|access[ _-]?token|private[ _-]?key|secret[ _-]?key"
+    r"|webhook[ _-]?secret|sudo[ _-]?password"
+    r"|password|passphrase|pass|pwd|pw|secret|credential|token|apikey|email|user|apppass)",
     re.IGNORECASE,
 )
 
@@ -104,7 +108,7 @@ def redact_output(response_text: str, **kwargs) -> str | None:
         logger.warning("[guard] native redactor failed (%s)", type(exc).__name__)
         return "[OUTPUT_WITHHELD:redactor_failed]"
     if changed:
-        logger.info("[guard] Redacted %d pattern(s) in LLM response (%d parenthetical)", n, n > 0)
+        logger.info("[guard] Redacted %d parenthetical pattern(s) in LLM response", n)
         return text
     return None
 

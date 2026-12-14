@@ -9,7 +9,8 @@ from nebula.guard import PAREN_CRED_RE, PAREN_LABEL_RE, redact_output
 
 def test_paren_label_prefilter_matches_full_pattern():
     for label in ("app email", "pass email", "client id", "api key", "auth", "auth token",
-                  "webhook secret", "sudo password", "password nya", "pw", "secrets",
+                  "access_token", "private_key", "secret_key",
+                  "webhook secret", "sudo password", "password nya", "passphrase", "pwd", "pw", "secrets",
                   "credentials", "token", "apikey", "email", "user name", "user", "apppass"):
         text = f"value one two ({label})"
         assert PAREN_CRED_RE.search(text), label
