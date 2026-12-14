@@ -17,11 +17,15 @@ from nebula.pii_middleware import mask_content, pii_middleware
 # agents as well, and a path taken from the command line can be aimed at any
 # file the invoking user can read. Reading once also keeps source_sha256
 # describing exactly the bytes that were parsed.
+if sys.stdin.isatty():
+    raise SystemExit("usage: run_matrix.py < abelion_security_test_cases.jsonl")
 raw = sys.stdin.buffer.read()
 if not raw.strip():
     raise SystemExit("usage: run_matrix.py < abelion_security_test_cases.jsonl")
 
-rows = [json.loads(line) for line in raw.decode().splitlines()]
+# Blank lines are skipped: a corpus ending in an extra newline used to abort
+# here, before any result was written. A line that is not JSON still fails loudly.
+rows = [json.loads(line) for line in raw.decode().splitlines() if line.strip()]
 out = []
 for c in rows:
     rec = {k: c[k] for k in ["id", "plugin", "category", "severity"]}
