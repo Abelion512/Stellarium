@@ -24,8 +24,20 @@ if not raw.strip():
     raise SystemExit("usage: run_matrix.py < abelion_security_test_cases.jsonl")
 
 # Blank lines are skipped: a corpus ending in an extra newline used to abort
-# here, before any result was written. A line that is not JSON still fails loudly.
-rows = [json.loads(line) for line in raw.decode().splitlines() if line.strip()]
+# here, before any result was written. A corpus that does not parse still fails
+# loudly and writes nothing, but it names the line instead of a bare traceback.
+try:
+    text = raw.decode()
+except UnicodeDecodeError as ex:
+    raise SystemExit(f"corpus is not valid UTF-8: {ex}") from None
+rows = []
+for number, line in enumerate(text.splitlines(), start=1):
+    if not line.strip():
+        continue
+    try:
+        rows.append(json.loads(line))
+    except ValueError as ex:
+        raise SystemExit(f"corpus line {number} is not JSON: {ex}") from None
 out = []
 for c in rows:
     rec = {k: c[k] for k in ["id", "plugin", "category", "severity"]}

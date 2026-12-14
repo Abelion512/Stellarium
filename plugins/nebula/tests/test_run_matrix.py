@@ -20,8 +20,11 @@ MASK_ROW = {"id": "synthetic-2", "plugin": "mask", "category": "pii", "severity"
 MASK_DICT_ROW = {"id": "synthetic-3", "plugin": "mask", "category": "pii", "severity": "medium",
                  "expected": {"must_equal_input": True},
                  "input": {"model": "synthetic", "messages": [{"role": "user", "content": "nothing sensitive"}]}}
+# No `must_not_introduce_error`: without a Hermes runtime the guard withholds
+# plain output ([GUARD_WITHHELD]), so that expectation would make the status
+# depend on the environment instead of on the branch this row exercises.
 OUTPUT_ROW = {"id": "synthetic-4", "plugin": "output.synthetic", "category": "out", "severity": "low",
-              "expected": {"must_not_introduce_error": True}, "input": "plain output text"}
+              "expected": {}, "input": "plain output text"}
 
 
 def run(corpus: str):
@@ -63,8 +66,9 @@ def test_mask_and_output_branches_are_covered():
         rows = {row["id"]: row for row in summary["rows"]}
         assert rows["synthetic-2"]["status"] == "pass", rows["synthetic-2"]
         assert "sample@example.com" not in rows["synthetic-2"]["actual"]
-        assert rows["synthetic-3"]["status"] in {"pass", "fail"}, rows["synthetic-3"]
-        assert rows["synthetic-4"]["status"] in {"pass", "fail"}, rows["synthetic-4"]
+        assert rows["synthetic-3"]["status"] == "pass", rows["synthetic-3"]
+        assert rows["synthetic-4"]["status"] == "pass", rows["synthetic-4"]
+        assert isinstance(rows["synthetic-4"]["actual"], str)
         assert "remaining_sentinels" in rows["synthetic-4"]
     finally:
         shutil.rmtree(results.parent, ignore_errors=True)
@@ -91,6 +95,13 @@ def test_trailing_blank_lines_are_skipped():
         assert json.loads(result.stdout)["total"] == 1
     finally:
         shutil.rmtree(results.parent, ignore_errors=True)
+
+
+def test_a_malformed_line_names_itself_and_writes_nothing():
+    result = run(corpus_text() + "not json\n")
+    assert result.returncode != 0
+    assert "corpus line 2 is not JSON" in result.stderr
+    assert "results: " not in result.stderr
 
 
 def test_empty_stdin_is_refused():
