@@ -150,7 +150,6 @@ jobs:
             **/*.webp
             **/*.svg
             **/*.dot
-            **/browser-report.json
             **/*.lock
             **/package-lock.json
             **/pnpm-lock.yaml

@@ -62,8 +62,8 @@ EXPECTED_SOURCES = {
     # always expected, unlike the matrix jobs below.
     "aero-runtime": ("workflow", (".github/workflows/aero-runtime.yml",)),
     "label": ("workflow", (".github/workflows/labeler.yml",)),
-    "build (3.11)": ("workflow", (".github/workflows/pylint.yml", ".github/workflows/python-package.yml")),
-    "build (3.14)": ("workflow", (".github/workflows/pylint.yml", ".github/workflows/python-package.yml")),
+    "build (3.11)": ("workflow", (".github/workflows/pylint.yml",)),
+    "build (3.14)": ("workflow", (".github/workflows/pylint.yml",)),
     "SonarCloud Code Analysis": ("app", "sonarqubecloud"),
     "Kilo Code Review": ("app", "kilo-code-bot"),
     "Sourcery review": ("app", "sourcery-ai"),
