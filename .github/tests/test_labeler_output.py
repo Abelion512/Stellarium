@@ -119,5 +119,33 @@ class LabelerDuplicateKeyTest(unittest.TestCase):
         self.assertEqual(globs, ["plugins/a/tests/**", "plugins/a/extra/**", "plugins/b/tests/**"])
 
 
+class LabelerDependabotGateTest(unittest.TestCase):
+    """The Dependabot gate is one job-level env var plus one `if` per step.
+
+    A step added without the gate, or a gate dropped from an existing step,
+    would run on a Dependabot PR whose token cannot write labels. This asserts
+    the wiring the workflow cannot express in one place.
+    """
+
+    GATE = "env.ACTOR != 'dependabot[bot]'"
+
+    def job(self):
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        return workflow["jobs"]["label"]
+
+    def test_the_actor_arrives_through_env(self):
+        job = self.job()
+        self.assertEqual((job.get("env") or {}).get("ACTOR"), "${{ github.actor }}")
+
+    def test_the_gate_is_not_a_job_level_condition(self):
+        self.assertNotIn("if", self.job())
+
+    def test_every_step_carries_the_gate(self):
+        steps = self.job()["steps"]
+        self.assertTrue(steps)
+        for step in steps:
+            self.assertEqual(step.get("if"), self.GATE, step.get("name") or step.get("uses"))
+
+
 if __name__ == "__main__":
     unittest.main()
