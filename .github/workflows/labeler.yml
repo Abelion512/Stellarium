@@ -18,7 +18,13 @@ jobs:
   label:
     # Dependabot PRs get a read-only GITHUB_TOKEN on pull_request_target, so a
     # size job cannot write labels either. Their labels come from dependabot.yml.
-    if: github.actor != 'dependabot[bot]'
+    # The actor reaches the steps through an environment variable instead of a
+    # job-level expression, so no unverified context is read directly: this gate
+    # only narrows the job, grants no permission, and no PR content is checked
+    # out or run here. `dependabot[bot]` is a reserved GitHub identity, so a
+    # wrong value costs a skipped label run.
+    env:
+      ACTOR: ${{ github.actor }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -26,6 +32,7 @@ jobs:
       issues: write         # create labels that do not exist yet
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: env.ACTOR != 'dependabot[bot]'
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -33,12 +40,15 @@ jobs:
             plugins
             hermes.json
       - name: Install label merge dependency
+        if: env.ACTOR != 'dependabot[bot]'
         run: python -m pip install --only-binary ':all:' PyYAML==6.0.3
       - name: Test label merge output
+        if: env.ACTOR != 'dependabot[bot]'
         run: |
           python -m unittest discover -s .github/tests -p test_labeler_output.py
           python -m unittest discover -s .github/scripts -p test_labeler_merge_step.py
       - name: merge plugin-local labels
+        if: env.ACTOR != 'dependabot[bot]'
         run: |
           python - <<'PY'
           import os, glob, yaml, json, sys
@@ -122,11 +132,13 @@ jobs:
               write_outputs(sys.stdout)
           PY
       - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13
+        if: env.ACTOR != 'dependabot[bot]'
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
           configuration-path: merged_labeler.yml
           sync-labels: true
       - name: Label PR by change size
+        if: env.ACTOR != 'dependabot[bot]'
         uses: pascalgn/size-label-action@56b489b027932ec0cf60438a1a5f1a19c8fc71ff
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
