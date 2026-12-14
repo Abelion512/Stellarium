@@ -47,4 +47,3 @@ security-audit:
   - changed-files:
       - any-glob-to-any-file:
           - ".github/e2e_support/**"
-          - "plugins/**/validation/**"
