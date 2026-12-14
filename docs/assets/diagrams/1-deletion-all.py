@@ -6,11 +6,13 @@ from PIL import Image, ImageDraw, ImageFont
 _FONT_CANDIDATES = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/Library/Fonts/DejaVuSans.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
     r"C:\Windows\Fonts\arial.ttf",
 ]
 _BOLD_CANDIDATES = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/Library/Fonts/DejaVuSans-Bold.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
     r"C:\Windows\Fonts\arialbd.ttf",
 ]
 
@@ -19,7 +21,10 @@ def _font(candidates, size):
     for candidate in candidates:
         if Path(candidate).exists():
             return ImageFont.truetype(candidate, size)
-    return ImageFont.load_default()
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
 
 
 W, H = 1280, 760
