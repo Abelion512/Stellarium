@@ -38,7 +38,7 @@ plugin name only.
 - Easy to add a new plugin without inventing new policy.
 - Hard to ship a plugin with missing tests, missing docs, hidden secrets, or
   undocumented behavior.
-- Easy for an agent to do the boring repeatable work: scaffold, update skills,
+- Easy for an agent to do the boring repeatable work: create, update skills,
   update docs, add E2E, update labels, run validation.
 - Stable enough that plugins can appear and disappear without the repo rules
   getting messy.
@@ -51,26 +51,54 @@ plugin name only.
 - `AGENTS.md` — repo onboarding and rules for humans and agents working here.
 - `.github/plugin-docs-standard.md` — docs trio standard and validation before
   merge.
-- `.github/plugin-templates/` — reusable templates for repeatable agent and maintainer
+- `.github/task-templates/` — reusable templates for repeatable agent and maintainer
   tasks.
 - `.github/workflows/`, `.github/labeler.yml`, and plugin-local label config —
   CI and labeling rules.
 - `plugins/<id>/` — one plugin, fully self-contained in its behavior,
   tests, docs, and skills.
 
+## Current layout
+
+This repository keeps one source of truth for the active plugin set:
+`hermes.json`. Each entry points at exactly one folder under `plugins/`, and
+that folder owns its manifest, docs, tests, skills, and optional end-to-end
+suite.
+
+| Area | Owner |
+|---|---|
+| Catalog and install list | `hermes.json`, `update-plugins.sh` |
+| Privacy Guard runtime | `plugins/nebula/` |
+| Aero runtime | `plugins/aero/` |
+| Shared CI and gates | `.github/workflows/`, `.github/scripts/` |
+
+## Retired sources
+
+Shield, RSI learning, tool-context, Bot Screen (`screen`), and the separate
+output-redaction package are retired. Privacy Guard was renamed from
+`pii_mask_abelion` to `nebula` during the monorepo refactor. Retired source is
+kept only as a rollback archive outside the active install catalog. Do not add
+retired plugins back to `hermes.json`; the plugin contract checks
+catalog/folder/id consistency, and the consolidated-privacy test explicitly
+rejects the `output-redact-abelion` id. Follow `docs/PLUGIN_MIGRATION.md` when
+moving an existing profile off a retired plugin.
+
 ## How to add a plugin
 
-Use the existing scaffold template first. A new plugin should be able to come
-from a template plus its catalog entry, not from rewriting repo policy every
-time.
+Use `.github/task-templates/new-plugin.md` first. A new plugin should be able
+to come from a template plus its catalog entry, not from rewriting repo policy
+every time. Renames must update the catalog id, folder name, and manifest name
+together; the contract requires all three to match.
 
 First:
-1. Add `plugins/<id>/` via the template.
-2. Add its catalog entry.
+1. Create `plugins/<id>/` following the template skeleton, with
+   `plugin.yaml`, `README.md`, `docs/USAGE.md`, `tests/test_*.py`, and at
+   least one `skills/*/SKILL.md`.
+2. Add a matching `id`, `path`, and non-empty `description` to `hermes.json`.
 3. Fill the docs trio and skills.
 4. Add tests and E2E.
 5. Run the repo checks: syntax, tests, dependency audit, secret scan, doc lint,
-   and E2E where applicable.
+   `python .github/scripts/plugin_contract.py .`, and E2E where applicable.
 
 Edit this file when the platform model changes, not when one plugin needs a
 temporary exception.

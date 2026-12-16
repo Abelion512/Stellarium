@@ -254,8 +254,8 @@ def _declared(module: str, rel_posix: str, allow: dict[str, tuple[str, ...] | No
     if scopes is None:
         return True
     for scope in scopes:
-        # Match on directory boundaries: `plugins/aero/live` covers that directory and
-        # its descendants, not a sibling such as `plugins/aero/live-extra`.
+        # Match on directory boundaries: `plugins/aero/desktop` covers that directory and
+        # its descendants, not a sibling such as `plugins/aero/desktop-extra`.
         directory = scope if scope.endswith("/") else scope + "/"
         if rel_posix == directory.rstrip("/") or rel_posix.startswith(directory):
             return True

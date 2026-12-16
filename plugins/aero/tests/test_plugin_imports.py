@@ -87,9 +87,9 @@ def test_plugin_may_import_itself_by_package_name(tmp_path):
 
 def test_allowlist_path_prefix_limits_a_module_to_that_subtree(tmp_path):
     root = _tree(tmp_path, {
-        ".github/plugin-import-allowlist.txt": "websockets plugins/aero/live/  # dev-only smoke\n",
+        ".github/plugin-import-allowlist.txt": "websockets plugins/aero/smokeonly/  # dev-only smoke\n",
         "plugins/aero/__init__.py": "",
-        "plugins/aero/live/smoke.py": "import websockets\n",
+        "plugins/aero/smokeonly/smoke.py": "import websockets\n",
         "plugins/aero/runtime.py": "import websockets\n",
     })
     found = guard.violations(root)
@@ -194,14 +194,14 @@ def test_bare_sibling_import_must_be_package_relative(tmp_path):
 
 def test_allowlist_scope_stops_at_a_directory_boundary(tmp_path):
     root = _tree(tmp_path, {
-        ".github/plugin-import-allowlist.txt": "websockets plugins/aero/live\n",
+        ".github/plugin-import-allowlist.txt": "websockets plugins/aero/smokeonly\n",
         "plugins/aero/__init__.py": "",
-        "plugins/aero/live/smoke.py": "import websockets\n",
-        "plugins/aero/live_extra/smoke.py": "import websockets\n",
+        "plugins/aero/smokeonly/smoke.py": "import websockets\n",
+        "plugins/aero/smokeonly_extra/smoke.py": "import websockets\n",
     })
     found = guard.violations(root)
     assert len(found) == 1
-    assert "plugins/aero/live_extra/smoke.py:1" in found[0]
+    assert "plugins/aero/smokeonly_extra/smoke.py:1" in found[0]
 
 
 def test_cli_exit_code_is_nonzero_on_violation(tmp_path, monkeypatch, capsys):
@@ -218,7 +218,7 @@ def test_cli_exit_code_is_nonzero_on_violation(tmp_path, monkeypatch, capsys):
 
 def test_duplicate_allowlist_entry_is_an_error(tmp_path):
     root = _tree(tmp_path, {
-        ".github/plugin-import-allowlist.txt": "websockets plugins/aero/live/\nwebsockets\n",
+        ".github/plugin-import-allowlist.txt": "websockets plugins/aero/smokeonly/\nwebsockets\n",
         "plugins/aero/__init__.py": "",
         "plugins/aero/runtime.py": "import websockets\n",
     })

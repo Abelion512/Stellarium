@@ -35,3 +35,44 @@ same path cannot reliably mean the same priority.
 
 If a label answers “where did this change happen?”, path rules are fine. If a
 label answers “how important is this?”, keep it manual and explicit.
+
+## Ownership labels
+
+Plugin ownership labels are driven by each active plugin's
+`plugins/<id>/.github/labels.yml`. The repo-level labeler handles shared
+paths such as CI, dependencies, documentation, and task templates:
+
+- `repo-tools`: shared workflow material under `.github/task-templates/`,
+  `.github/labeler.yml`, `.github/plugin-docs-standard.md`, and
+  `.github/dependabot.yml`.
+
+Retired plugin IDs (`pii_mask_abelion`, `screen`, and
+`output-redact-abelion`) are migration identifiers, not active ownership
+labels. Do not add new files or task routing rules under those paths.
+
+## Priority definitions (manual triage only)
+
+These definitions exist so triage applies labels consistently. They are
+applied deliberately by a human or triage job after looking at the change —
+never automatically from path globs (see above). These labels
+(`P0`–`P3` here; `cross-plugin` and `no-doc-needed` in the README policy
+checks) are defined in no labeler config in this repo; create them in
+repository Settings → Labels if absent before applying them:
+
+- `P0`: active breakage of the required privacy contract, a critical CI gate,
+  or confirmed credential exposure.
+- `P1`: high-impact behavior regression or a serious test/coverage gap.
+- `P2`: normal plugin feature, documentation, skill, or test work.
+- `P3`: low-urgency cleanup, polish, or future ideas.
+
+Priority reflects impact, not folder name. A green CI run is evidence only for
+the exact checks and commit tested; do not describe skipped or untested
+behavior as proven.
+
+## Triage sequence
+
+1. Identify the active plugin and the affected contract.
+2. Separate runtime code, docs, skills, tests, and shared infrastructure.
+3. Assign priority from impact, not from the path label.
+4. Update the plugin's usage/validation documentation when the actual contract
+   or proof status changes.

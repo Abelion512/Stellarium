@@ -132,3 +132,25 @@ def test_final_model_output_redacts_synthetic_credentials_and_pii(tmp_path):
     assert srv.main_requests(), "no main request reached the synthetic provider"
     assert secret not in combined
     assert email not in combined
+
+
+# ── Angle-prefixed credential regression (merged from the former
+# angle-placeholder wire module; same loopback provider and host pin) ──────
+ANGLE_SAMPLE = "SyntheticAngleWireCanary7M2"
+ANGLE_PROMPT = 'api_key="<SyntheticAngleWireCanary7M2"\nDocumentation: api_key="<your-api-key>"\nSay hi.'
+
+
+def test_unprotected_control_exposes_angle_prefixed_value(tmp_path):
+    server = chat(tmp_path, ANGLE_PROMPT, plugins=())
+    assert server.main_requests(), "probe did not observe a main request"
+    assert ANGLE_SAMPLE in wire_text(server.main_requests()[0])
+
+
+@pytest.mark.parametrize("required", [False, True], ids=["optional-main", "required-all"])
+def test_angle_prefixed_credential_is_masked_at_provider(tmp_path, required):
+    server = chat(tmp_path, ANGLE_PROMPT, extra_config=REQUIRED_CONFIG if required else "")
+    assert server.main_requests(), "no main request reached the loopback provider"
+    observed = server.requests if required else server.main_requests()
+    assert observed
+    assert all(ANGLE_SAMPLE not in wire_text(request) for request in observed)
+    assert "<your-api-key>" in wire_text(server.main_requests()[0])
