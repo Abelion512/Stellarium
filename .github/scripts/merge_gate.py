@@ -47,6 +47,7 @@ RUN_RE = re.compile(r"/actions/runs/(\d+)/jobs?/")
 CI = ".github/workflows/ci.yml"
 EXPECTED_SOURCES = {
     "Validate PR title": ("workflow", (".github/workflows/pr-title.yml",)),
+    "script-tests-311": ("workflow", (CI,)),
     "required-pr-sections": ("workflow", (".github/workflows/pr-body-check.yml",)),
     "proof": ("workflow", (".github/workflows/stronsium-proof.yml",)),
     "credential-guard": ("workflow", (CI,)),
