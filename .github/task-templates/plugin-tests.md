@@ -94,3 +94,15 @@ A feature is not "proven" because CI is green in general. It is proven because t
 
 - When the plugin changes, update the matching tests in the same change.
 - When a test is retired, say why in the code or docs; do not just delete it and hope the next person reconstructs the intent.
+
+## E2E standard for host-dependent behavior
+
+Every plugin that depends on host behavior should have an E2E surface proving what the real host actually does, with a repeatable setup that needs no live provider or real credentials. Cover the happy path, the failure/denial paths that matter, and edge cases worth asserting in a real run — enough to reproduce a bug without private inputs.
+
+E2E must not depend on real provider credentials, real user data, manual interactive steps that cannot be scripted, or a specific laptop/display/network path unless that is the actual test subject. Use synthetic inputs and canaries for credential-like or PII-like values, kept in the test surface or clearly marked sample data.
+
+A purely local plugin with no host-dependent surface may have a lighter E2E story; say so plainly and limit the claim. An E2E surface that silently passes when it could not run is worse than an honest, reasoned skip: the repo must know when the run cannot happen.
+
+## Known skips and the coverage rule
+
+If a test is hardware-bound, environment-bound, or intentionally skipped, record that in the plugin's docs and in the test code; a skipped test must not quietly hide a real bug. If a behavior matters enough to claim in docs, it should have a test that fails when it is broken; if it cannot be tested reasonably, say so in the docs and do not imply it is proven.

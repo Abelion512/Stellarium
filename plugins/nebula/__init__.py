@@ -4,7 +4,22 @@ import logging
 from .guard import GUARD
 
 logger = logging.getLogger(__name__)
-_stock_warned = False
+
+
+class _WarnOnce:
+    """Latch that fires once: fire() is True on the first call only."""
+
+    def __init__(self):
+        self.fired = False
+
+    def fire(self) -> bool:
+        if self.fired:
+            return False
+        self.fired = True
+        return True
+
+
+_stock_warned = _WarnOnce()
 
 
 def _core_required() -> bool:
@@ -29,9 +44,7 @@ def register(ctx):
     ctx.register_hook('transform_llm_output',GUARD.output,hold_stream=True)
     ctx.register_hook('on_session_end',GUARD.close)
     if not _core_required():
-        global _stock_warned
-        if not _stock_warned:
-            _stock_warned = True
+        if _stock_warned.fire():
             logger.warning(
                 "Nebula optional mode: auxiliary/title provider calls are NOT guarded "
                 "without the pinned required-policy core. Enable required mode with "
@@ -59,8 +72,6 @@ def register(ctx):
         for name, description in (
             ('privacy-mask-placeholders', 'Work with masked PII, credential and path placeholders.'),
             ('redacted-output-handling', 'Handle responses passed through credential redaction.'),
-            ('nebula-plugin-setup', 'Set up, enable, roll back, and disable the nebula plugin.'),
-            ('nebula-plugin-debug', 'Debug and reproduce nebula Privacy Guard failures.'),
         ):
             path = skills_dir / name / 'SKILL.md'
             if not path.is_file():
