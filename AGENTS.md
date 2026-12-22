@@ -15,3 +15,14 @@ Keep this file short. If a mistake can be stopped by a check or a type, add the 
 - Opening a PR is not the end: run `python3 .github/scripts/pr_readiness.py <pr>` until it exits 0. `REVIEW_REQUIRED` with no approval means pending, say so. Never approve or merge your own PR. One push per PR when you can (CI cost).
 - Every behavior change updates code, the plugin's `docs/USAGE.md` status, and its matching test or E2E in the same commit.
 - Test data is synthetic and local-only. Never paste real secrets, cookies, map values, or account identifiers into code, docs, skills, or prompts; use obvious fake fixtures.
+
+## Parallel work
+
+Canonical: https://github.com/Abelion512/hermes-4gent/blob/main/docs/engineering/parallel-work.md
+
+1. One case, one owner. Claim it in the queue, then branch; one branch has one writer.
+2. Branches run in parallel. Merges run one at a time, through the same gate.
+3. Do not wait on another PR's CI. If your PR is waiting, work another branch.
+4. CI verifies the work. Your own "green" claim does not.
+5. Report the head sha and the status of each lane, not prose.
+6. A UI change without visual proof in the PR body is not done.
