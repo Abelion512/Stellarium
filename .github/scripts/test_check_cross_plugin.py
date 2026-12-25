@@ -28,7 +28,7 @@ def test_cross_plugin_label_overrides():
 
 
 def test_root_and_scripts_changes_do_not_count():
-    files = ["AGENTS.md", ".github/labeler.yml", ".github/workflows/ci.yml"]
+    files = ["AGENTS.md", "scripts/check-plugin", ".github/workflows/ci.yml"]
     assert violations(files, []) == []
 
 

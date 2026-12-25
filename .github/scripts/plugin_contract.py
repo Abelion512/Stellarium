@@ -237,8 +237,8 @@ def _check_docs(plugin_dir: Path, errors: list[str]) -> None:
         path = plugin_dir / rel
         if not path.is_file():
             errors.append(f"{path}: missing required plugin doc")
-    # Plugins document their validation layer in docs/VALIDATION.md; aero
-    # predates it with docs/VERIFICATION.md. Either proves it is documented.
+    # The scaffold writes docs/VALIDATION.md; aero predates it with
+    # docs/VERIFICATION.md. Either proves the validation layer is documented.
     if not any(
         (plugin_dir / rel).is_file() for rel in ("docs/VALIDATION.md", "docs/VERIFICATION.md")
     ):

@@ -42,24 +42,6 @@ Do not let one layer drift from the others. If a behavior changes, all three tha
 - [ ] Implemented ideas move to USAGE and the status table
 - [ ] Abandoned ideas are marked abandoned, not deleted silently
 
-## Supported-behavior list and status table
-
-The plugin's living summary (IDEAS/USAGE) should make it readable what exists, what is proposed, and what is not covered:
-
-- **Supported behavior** — one line per behavior actually provided today, plus where it is documented and proven.
-- **Planned ideas** — deliberately not implemented yet; mark intent when it matters: experimental, planned, deferred, rejected.
-- **Gaps and known limits** — behavior not provided, or only partially provided. Do not hide this section.
-
-Do not let important ideas live only in the issue tracker, PR description, or chat; if it affects what the plugin should do, record it here in plain language.
-
-When a plugin needs a visible short summary, use a status table and keep it current:
-
-| Desired behavior | Implemented | Proven by E2E |
-|---|---|---|
-| behavior 1 | yes / no | yes / no / not covered |
-
-Be honest about "Proven by E2E" — a failing or missing E2E is not proven. If behavior is only partially implemented, say so in the note column or plugin docs. Update the table when code, tests, or E2E change, and never imply otherwise in README or skills. If a status table exists elsewhere, link it rather than duplicating it.
-
 ## Do not
 
 - Do not write docs that imply coverage the tests do not support.

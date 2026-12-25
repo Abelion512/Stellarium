@@ -6,3 +6,4 @@
 # package. Add a line here only after the import really exists in the tree and
 # you can say where the module comes from at runtime.
 agent        # Hermes host SDK, injected by the runtime that loads the plugin
+websockets plugins/aero/live/   # dev-only live smoke, never imported at plugin load

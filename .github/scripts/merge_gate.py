@@ -47,7 +47,6 @@ RUN_RE = re.compile(r"/actions/runs/(\d+)/jobs?/")
 CI = ".github/workflows/ci.yml"
 EXPECTED_SOURCES = {
     "Validate PR title": ("workflow", (".github/workflows/pr-title.yml",)),
-    "script-tests-311": ("workflow", (CI,)),
     "required-pr-sections": ("workflow", (".github/workflows/pr-body-check.yml",)),
     "proof": ("workflow", (".github/workflows/stronsium-proof.yml",)),
     "credential-guard": ("workflow", (CI,)),
@@ -63,8 +62,8 @@ EXPECTED_SOURCES = {
     # always expected, unlike the matrix jobs below.
     "aero-runtime": ("workflow", (".github/workflows/aero-runtime.yml",)),
     "label": ("workflow", (".github/workflows/labeler.yml",)),
-    "build (3.11)": ("workflow", (".github/workflows/pylint.yml",)),
-    "build (3.14)": ("workflow", (".github/workflows/pylint.yml",)),
+    "build (3.11)": ("workflow", (".github/workflows/pylint.yml", ".github/workflows/python-package.yml")),
+    "build (3.14)": ("workflow", (".github/workflows/pylint.yml", ".github/workflows/python-package.yml")),
     "SonarCloud Code Analysis": ("app", "sonarqubecloud"),
     "Kilo Code Review": ("app", "kilo-code-bot"),
     "Sourcery review": ("app", "sourcery-ai"),

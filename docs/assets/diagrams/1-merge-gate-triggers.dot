@@ -1,0 +1,28 @@
+digraph merge_gate_triggers {
+ graph [rankdir=LR,bgcolor="white",pad="0.3",nodesep="0.4",ranksep="0.55",label="merge gate: what wakes it, before and after",labelloc=t,fontname="Helvetica",fontsize=22];
+ node [shape=box,style="rounded,filled",fillcolor="#f6f8fa",color="#d0d7de",fontname="Helvetica",fontsize=14,margin="0.2,0.13"];
+ edge [color="#57606a",fontname="Helvetica",fontsize=11];
+
+ subgraph cluster_keep {
+  label="kept";fontname="Helvetica";fontsize=16;color="#d0d7de";style="rounded";
+  k1 [label="pull_request_target\nopened · synchronize · reopened ·\nready_for_review · edited",fillcolor="#dafbe1"];
+  k2 [label="pull_request_review\nsubmitted · edited · dismissed",fillcolor="#dafbe1"];
+  k3 [label="check_run completed\nevery job, plus every app check",fillcolor="#dafbe1"];
+  k4 [label="schedule\n*/15 minutes",fillcolor="#dafbe1"];
+ }
+
+ subgraph cluster_removed {
+  label="removed in this PR";fontname="Helvetica";fontsize=16;color="#d0d7de";style="rounded";
+  r1 [label="workflow_run completed\n13 workflows, every completion",fillcolor="#ffebe9"];
+  r2 [label="targets() returns every open PR\ncancel-in-progress = false\nso each sweep queues and cannot cancel",fillcolor="#ffebe9"];
+  r1 -> r2;
+ }
+
+ gate [label="merge gate\nevaluates the head SHA and publishes\none check named merge-gate",fillcolor="#ddf4ff"];
+ reads [label="reads: 19 expected checks\n16 workflow checks + SonarCloud, Kilo, Sourcery,\nplus approvals and threads",fillcolor="#f6f8fa"];
+
+ k1 -> gate; k2 -> gate; k3 -> gate; k4 -> gate;
+ r2 -> gate [style=dashed,label="  21 of 25 runs  ",fontcolor="#57606a"];
+ gate -> reads;
+ reads -> k3 [style=dotted,arrowhead=none,label="  app checks only exist as check runs  ",fontcolor="#57606a"];
+}

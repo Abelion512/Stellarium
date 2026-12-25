@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import sys
+from unittest.mock import patch
 
 import pytest
 
@@ -13,6 +14,7 @@ pytest.importorskip(
 PLUGINS_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PLUGINS_ROOT))
 from nebula.guard import Guard
+from nebula.output_redact import redact_output
 
 
 @pytest.mark.parametrize("kw", [
@@ -48,3 +50,12 @@ def test_guard_valid():
     assert result["allow"]
     assert "a@example.com" not in json.dumps(result["request"])
 
+
+@pytest.mark.parametrize("value", [{}, [], 12])
+def test_output_invalid(value):
+    assert redact_output(value) == "[OUTPUT_WITHHELD:invalid_text]"
+
+
+def test_output_native_failure():
+    with patch("agent.redact.redact_sensitive_text", side_effect=RuntimeError("private")):
+        assert redact_output("plain") == "[OUTPUT_WITHHELD:redactor_failed]"
