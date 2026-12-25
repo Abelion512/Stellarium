@@ -31,6 +31,17 @@ def test_standalone_request_masks_synthetic_email():
     assert "sample@example.com" not in json.dumps(result["request"])
 
 
+def test_validation_label_exists_for_validation_path():
+    import yaml
+
+    plugin = yaml.safe_load((PLUGIN_ROOT / ".github" / "labels.yml").read_text(encoding="utf-8"))
+    assert "validation" in plugin
+    assert any(
+        "validation" in str(v)
+        for v in plugin["validation"]
+    ), plugin["validation"]
+
+
 def test_priority_labels_are_not_auto_path_labels():
     """Repo-wide and plugin-local labelers should not pretend priority comes
     from changed files. This is a structural stance check, not a snapshot of

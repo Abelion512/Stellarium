@@ -10,6 +10,7 @@ import pytest
 
 from nebula.guard import Guard, MARKER, TOKEN
 from nebula import _credentials as cred
+from nebula import pii_middleware as pii
 
 CANARY = "SyntheticPrivacyCanaryZ9x7Q5v3"
 EMAIL = "privacy.user@example.test"
@@ -260,6 +261,8 @@ def test_bare_generic_prefixed_keys_are_masked(bare):
     )
     assert result.get("allow") is True, result
     assert bare not in decision_json(result)
+    masked_text, _ = cred.mask_credentials(f"using {bare} now")
+    assert bare not in masked_text
 
 
 @pytest.mark.parametrize(
@@ -330,15 +333,16 @@ def test_secret_placeholder_prefix_with_suffix_credential_is_masked(content, lea
     assert leak not in decision_json(result), (content, result)
 
 
-def test_secret_prefix_suffix_is_masked_by_guard():
-    guard = Guard()
-    session = guard.session("prefix-text")
+def test_secret_prefix_suffix_is_masked_in_text_helpers():
     for text in (
         'password: "${TOKEN}hunter2XYZabc"',
         'password: "[REDACTED]_SECRET_FIELDhunter2"',
         "password: ${TOKEN}hunter2XYZabc",
     ):
-        assert "hunter2" not in guard.text(text, session), text
+        masked_text, _ = cred.mask_credentials(text)
+        assert "hunter2" not in masked_text, (text, masked_text)
+    assert cred.mask_value_for_key("password", "${TOKEN}hunter2XYZabc")[1] == 1
+    assert cred.mask_value_for_key("password", "<HG:x>hunter2XYZ")[1] == 1
     # Optional walk masks (required mode denies foreign <HG: before walk).
     out = Guard().request({"m": {"password": "<HG:x>hunter2XYZ"}}, session_id="hg")
     assert "hunter2XYZ" not in json.dumps(out)
@@ -393,11 +397,17 @@ def test_tool_schema_type_shorthand_preserved_plain_value_masked():
     )
     assert result.get("allow") is True, result
     assert '"password": "string"' in decision_json(result)
+    pii_out = pii.pii_middleware(schema_request)
+    assert pii_out is None or '"password": "string"' in json.dumps(pii_out["request"])
+
     plain = Guard().required_policy(
         "request", request=request_for({"password": "string"}), session_id="plain-string"
     )
     assert plain.get("allow") is True, plain
     assert '"string"' not in decision_json(plain)
+    assert cred.mask_value_for_key("password", "string")[1] == 1
+    pii_plain = pii.pii_middleware({"messages": [{"content": {"password": "string"}}]})
+    assert pii_plain is not None and "string" not in json.dumps(pii_plain["request"]).replace("password", "")
 
 
 @pytest.mark.parametrize(
@@ -425,12 +435,42 @@ def test_numeric_non_secret_values_untouched():
     )
     assert result.get("allow") is True, result
     assert result["request"]["messages"][0]["content"] == {"count": 12345, "temperature": 0.5}
-    # bool/None under a SECRET key are not numeric secrets and stay untouched.
-    guard = Guard()
-    result = guard.required_policy(
-        "request", request=request_for({"password": True, "note": None}), session_id="numeric-plain2")
-    assert result.get("allow") is True, result
-    assert result["request"]["messages"][0]["content"] == {"password": True, "note": None}
+    assert cred.mask_value_for_key("password", 12345678) == ("[REDACTED]_SECRET_FIELD", 1)
+    assert cred.mask_value_for_key("note", 12345) == (12345, 0)
+    assert cred.mask_value_for_key("password", True) == (True, 0)
+    assert cred.mask_value_for_key("password", None) == (None, 0)
+    out = pii.pii_middleware({"messages": [{"content": {"password": 12345678, "count": 5}}]})
+    assert out is not None
+    content = out["request"]["messages"][0]["content"]
+    assert content["password"] == "[REDACTED]_SECRET_FIELD" and content["count"] == 5
+    pair_out = pii.pii_middleware({"env": [{"name": "HF_TOKEN", "value": 12345678}]})
+    assert pair_out is not None and "12345678" not in json.dumps(pair_out["request"])
+
+
+@pytest.mark.parametrize(
+    ("text", "leak"),
+    [
+        ("password: alpha_beta_gamma", "alpha_beta_gamma"),
+        ("password: alpha.beta.gamma", "alpha.beta.gamma"),
+        ("password=alpha_beta_gamma", "alpha_beta_gamma"),
+    ],
+)
+def test_mask_credentials_secret_first_for_labeled_prose(text, leak):
+    masked_text, _ = cred.mask_credentials(text)
+    assert leak not in masked_text, (text, masked_text)
+
+
+def test_mask_credentials_still_preserves_code_contexts():
+    for text in (
+        "token = my_var",
+        "api_key = effective_key",
+        "api_key: str | None = None,",
+        "client(api_key=token, base_url=u)",
+        "worker_api_key = self.api_key",
+        "token = uuid.uuid4().hex",
+        "token = get_token()",
+    ):
+        assert cred.mask_credentials(text)[0] == text, text
 
 
 def test_path_then_secret_upgrade_blocks_restore():
@@ -521,6 +561,8 @@ def test_pk_live_is_public_not_masked_as_secret():
     )
     assert result.get("allow") is True, result
     assert public_key in decision_json(result)
+    masked_text, _ = cred.mask_credentials(f"using {public_key} now")
+    assert public_key in masked_text
 
 @pytest.mark.parametrize("label", ["SECRET KEY", "**SECRET KEY**", "secret-key"])
 def test_combined_secret_label_and_reference_value_is_masked(label):

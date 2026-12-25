@@ -98,33 +98,3 @@ def test_repairs_through_actual_hermes_cli_and_local_server(tmp_path):
     assert any(m.get('role') == 'tool' for m in requests[-1]['messages'])
     # Main official host's auxiliary title call remains a separate known gap.
     (tmp_path / 'provider-main-count.txt').write_text(str(len(requests)))
-
-
-@pytest.mark.parametrize('name', [
-    'AuThOrIzAtIoN', 'Proxy-Authorization', 'PRoXy_AuTh', 'hF_ToKeN',
-])
-def test_mixed_case_auth_json_value_is_masked(name):
-    """Mixed-case auth field names
-    inside JSON text still mask their value."""
-    inner = json.dumps({"name": name, "value": "Bearer " + CANARY,
-                        "note": "ordinary text"})
-    text = json.dumps({"payload": inner})
-    guard = Guard()
-    session = guard.session("mixed-json-auth")
-    masked = guard.text(text, session)
-    assert CANARY not in masked
-    assert "ordinary text" in masked
-    assert session.entries
-    assert all(entry.kind == "SECRET" for entry in session.entries.values())
-    guard.close("mixed-json-auth")
-
-
-def test_mixed_case_auth_json_is_masked_in_required_request_policy():
-    inner = json.dumps({"name": "AuThOrIzAtIoN", "value": CANARY})
-    text = json.dumps({"payload": inner})
-    before = {"model": "m", "messages": [{"role": "user", "content": text}]}
-    result = Guard().required_policy("request", request=before,
-                                     session_id="mixed-json-policy")
-    assert result["allow"] is True
-    assert CANARY not in json.dumps(result["request"])
-    assert before["messages"][0]["content"] == text

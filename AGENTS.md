@@ -2,7 +2,7 @@
 
 Home for all of the owner's Hermes Agent plugins (`Abelion512/Stellarium`). Catalog: `hermes.json`. Each plugin lives in `plugins/<id>/` and owns its README, AGENTS.md, docs, tests and skills. Open the guide of the plugin you touch. Do not treat the first plugin you read as the repo default.
 
-Keep this file short. If a mistake can be stopped by a check or a type, add the check instead of a line here. Structure, commands, naming and required files are enforced by `.github/scripts/plugin_contract.py` and CI: read the scripts, `docs/PLUGIN_PLATFORM.md`, and the CI section of the root `README.md`.
+Keep this file short. If a mistake can be stopped by a check, a type or a scaffold, add the check instead of a line here. Structure, commands, naming and required files are enforced by `.github/scripts/plugin_contract.py` and CI: read the scripts, `docs/PLUGIN_PLATFORM.md` and `docs/CI.md`.
 
 ## Judgment rules
 - Never claim a plugin makes stock Hermes, a laptop or a provider "safe" or "protected". State the exact pinned commit and tested paths, and say what is not covered. A behavior is "Proven" only when its E2E passes.

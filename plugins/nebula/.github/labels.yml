@@ -25,6 +25,10 @@ e2e:
   - changed-files:
       - any-glob-to-any-file: "e2e/**"
 
+validation:
+  - changed-files:
+      - any-glob-to-any-file: "validation/**"
+
 ci:
   - changed-files:
       - any-glob-to-any-file: ".github/**"

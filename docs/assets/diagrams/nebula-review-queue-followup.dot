@@ -1,0 +1,16 @@
+digraph nebula_followup {
+  graph [rankdir=LR, bgcolor="white", pad="0.25", nodesep="0.35", ranksep="0.45", label="Nebula review queue: two follow-up fixes", labelloc=t, fontname="Helvetica", fontsize=20];
+  node [shape=box, style="rounded,filled", fillcolor="#f6f8fa", color="#d0d7de", fontname="Helvetica", fontsize=13, margin="0.18,0.12"];
+  edge [color="#57606a", fontname="Helvetica", fontsize=11];
+  pos [label="Read candidate pos", fillcolor="#ddf4ff"];
+  bool [label="Is pos a bool?", shape=diamond, fillcolor="#fff8c5"];
+  numeric [label="Convert numeric pos to float", fillcolor="#dafbe1"];
+  fallback [label="Reject bool before float()\nUse file index fallback", fillcolor="#dafbe1"];
+  rollback [label="Per-record purge fails\nduring rollback", fillcolor="#ddf4ff"];
+  defer [label="Defer only that record ID", fillcolor="#dafbe1"];
+  other [label="Other staged records\nremain eligible for purge", fillcolor="#dafbe1"];
+  pos -> bool;
+  bool -> fallback [label="yes"];
+  bool -> numeric [label="no"];
+  rollback -> defer -> other;
+}

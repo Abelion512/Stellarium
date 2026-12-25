@@ -3,6 +3,7 @@
 Each test names a production behavior; none invent detection coverage.
 """
 import builtins
+import importlib
 import json
 import types
 from nebula.guard import Guard, MARKER
@@ -36,14 +37,24 @@ def test_close_accepts_unhashable_session_identity_without_raising():
     assert 'keepme' in g.sessions
 
 
-def test_numeric_secret_values_masked_through_guard_walk():
-    guard = Guard()
-    session = guard.session('numeric-walk')
-    out = guard.walk({'api_key': 12345, 'note': 12345, 'flag': True, 'empty': None}, session)
-    assert out['note'] == 12345 and out['flag'] is True and out['empty'] is None
-    assert out['api_key'] != 12345 and '<HG:' in out['api_key']
-    entry = next(iter(session.entries.values()))
-    assert entry.kind == 'SECRET' and entry.value == '12345'
+def test_pii_middleware_walk_failure_never_returns_original_request(monkeypatch):
+    pii = importlib.import_module('nebula.pii_middleware')
+    request = {'messages': [{'role': 'user', 'content': 'api_key=SuperSecretValue99'}]}
+    def boom(*args, **kwargs):
+        raise RuntimeError('synthetic')
+    monkeypatch.setattr(pii, '_mask_obj', boom)
+    monkeypatch.setattr(pii, 'mask_content', lambda text: ('NOT-JSON', 1))
+    result = pii.pii_middleware(request)
+    assert result is not None
+    assert result.get('request') != request
+    assert 'SuperSecretValue99' not in json.dumps(result)
+
+
+def test_mask_value_for_key_handles_numeric_secret_values():
+    from nebula._credentials import mask_value_for_key
+    assert mask_value_for_key('api_key', 12345) == ('[REDACTED]_SECRET_FIELD', 1)
+    assert mask_value_for_key('note', 12345) == (12345, 0)
+    assert mask_value_for_key('api_key', None) == (None, 0)
 
 
 def test_register_survives_and_logs_skill_registration_failure(caplog):
@@ -66,15 +77,3 @@ def test_register_survives_and_logs_skill_registration_failure(caplog):
     assert len([x for x in ctx.middleware if x[0] == 'llm_execution']) == 1
     assert len([x for x in ctx.hooks if x[0] == 'transform_llm_output']) == 1
     assert 'Failed to register optional Nebula skill privacy-mask-placeholders' in caplog.text
-
-
-def test_guard_walk_failure_withholds_instead_of_forwarding_original(monkeypatch):
-    guard = Guard()
-    def boom(*args, **kwargs):
-        raise RuntimeError('synthetic walk failure')
-    monkeypatch.setattr(guard, 'walk', boom)
-    request = {'messages': [{'role': 'user', 'content': 'api_key=SuperSecretValue99'}]}
-    result = guard.optional_request(request, session_id='walk-failure')
-    assert result.get('request') != request
-    assert 'SuperSecretValue99' not in json.dumps(result)
-    assert result['request']['messages'][0]['content'] == MARKER

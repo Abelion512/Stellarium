@@ -10,7 +10,7 @@ Version numbers have two scopes:
 A merge is not a release. Nothing is published or installed by merging a PR.
 
 When workflows are added in separate PRs, land each workflow PR before any PR
-whose README badges or gate table reference it. A badge or gate table
+whose README badges or `docs/CI.md` entry reference it. A badge or gate table
 that points at a workflow not yet on `main` reads as broken until that PR merges.
 
 ## Release process
@@ -35,8 +35,8 @@ with a Hermes host; the pinned host commit in `plugins/nebula/e2e/host.json` is 
 source of truth for the compatibility evidence used by CI. Per-plugin pins live in
 that plugin's own `e2e/host.json`.
 
-## Documentation
+## Documentation site
 
-There is no generated documentation site; plugin and repository documentation
-lives in the Markdown files under `README.md`, `docs/`, and each plugin's own
-folder.
+`site/` is deployed by `.github/workflows/pages.yml` on every `main` push that
+changes the site or this documentation. The site is static HTML and makes no
+runtime or security claims beyond what the repository documents.

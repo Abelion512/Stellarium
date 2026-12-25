@@ -8,7 +8,6 @@ from __future__ import annotations
 # pylint: disable=protected-access
 import bisect
 import json
-import logging
 import math
 import os
 import re
@@ -18,105 +17,50 @@ import time
 from dataclasses import dataclass, field
 from urllib.parse import unquote
 from . import _credentials as cred
+from . import review_queue
 
 TOKEN = re.compile(r'<HG:[0-9a-f]{24}:[0-9a-f]{24}>')
 EMAIL = re.compile(r'(?<![\w.+-])[\w.+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}')
 PHONE = re.compile(r'(?<![\w\d])(?:\+62|62|08)[\d -]{7,16}\d(?!\d)')
 NUMBER = re.compile(r'(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)')
+# Bare runs are often amounts/ids; gate them on checksum, context or NIK
+# structure. Labeled values still mask via the field_name/pii_label paths.
+_NUMBER_CONTEXT = ('nik', 'ktp', 'npwp', 'kartu', 'card', 'rekening', 'account',
+                   'iban', 'passport', 'paspor', 'telepon', 'phone', 'norek',
+                   'nasabah', 'tabungan', 'giro', 'handphone', 'nomor hp', 'no hp', 'whatsapp')
+
+
+def _luhn(digits):
+    total = 0
+    for index, char in enumerate(reversed(digits)):
+        digit = int(char)
+        if index % 2:
+            digit *= 2
+            if digit > 9:
+                digit -= 9
+        total += digit
+    return bool(digits) and total % 10 == 0
+
+
+def _number_sensitive(text, start, end):
+    digits = ''.join(char for char in text[start:end] if char.isdigit())
+    if not 12 <= len(digits) <= 19:
+        return False
+    window = (text[max(0, start - 48):start] + ' ' + text[end:end + 24]).lower()
+    if any(word in window for word in _NUMBER_CONTEXT):
+        return True
+    if _luhn(digits):
+        return True
+    return (len(digits) == 16 and digits[:2] != '00'
+            and (1 <= int(digits[6:8]) <= 31 or 41 <= int(digits[6:8]) <= 71)
+            and 1 <= int(digits[8:10]) <= 12)
+
+
 PATH = re.compile(r'(?<![\w:/])(?:/(?!/)[A-Za-z0-9_.-]+/|~/|[A-Za-z]:\\)[^\s"\'<>;,\]\[(){}]+')
 URL = re.compile(r'\b[a-z][a-z0-9+.-]{0,31}://[^\s<>"\']+',re.I)
 PEM = re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)')
 LABEL = re.compile(r'(?i)\b(?:username|user_name|email|phone|address|alamat|nik|ktp|npwp)\b')
 _PATH_ARG_KEYS = ('path', 'file_path', 'workdir', 'cwd', 'directory', 'dir')
-
-
-logger = logging.getLogger(__name__)
-
-# ── Prose parenthetical credential patterns (only the final-output
-# stage below uses them now) ───────────────────────────────────────────
-# Value is bounded to 6 words before the annotation.
-PAREN_CRED_RE = re.compile(
-    r"(\S+(?:\s+\S+){0,5}?)\s*"
-    r"(\(\s*"
-    r"(?:"
-    r"  app[ _-]?(?:email|pass(?:word)?)"
-    r"  |pass[ _-]?email"
-    r"  |client[ _-]?(?:id|secret)"
-    r"  |api[ _-]?(?:key|secret)"
-    r"  |auth[ _-]?(?:token|key)?"
-    r"  |access[ _-]?token"
-    r"  |private[ _-]?key"
-    r"  |secret[ _-]?key"
-    r"  |webhook[ _-]?secret"
-    r"  |sudo[ _-]?password"
-    r"  |password\s+nya"
-    r"  |password|passphrase|pass|pwd|pw"
-    r"  |secret(?:s)?"
-    r"  |credentials?"
-    r"  |token"
-    r"  |apikey"
-    r"  |email"
-    r"  |user\s?name"
-    r"  |user"
-    r"  |apppass"
-    r")\s*"
-    r"\))",
-    re.IGNORECASE | re.VERBOSE,
-)
-
-# Cheap pre-filter: PAREN_CRED_RE can only match when a "(label)" annotation exists.
-PAREN_LABEL_RE = re.compile(
-    r"\(\s*(?:app[ _-]?(?:email|pass)|pass[ _-]?email|client[ _-]?(?:id|secret)"
-    r"|api[ _-]?(?:key|secret)|auth|access[ _-]?token|private[ _-]?key|secret[ _-]?key"
-    r"|webhook[ _-]?secret|sudo[ _-]?password"
-    r"|password|passphrase|pass|pwd|pw|secret|credential|token|apikey|email|user|apppass)",
-    re.IGNORECASE,
-)
-
-
-def redact_output(response_text: str, **kwargs) -> str | None:
-    """Final-output stage, called by Guard.output.
-
-    Returns the redacted string, ``None`` when nothing changed, or an
-    ``[OUTPUT_WITHHELD:...]`` marker when the native redactor is unavailable
-    or fails (the caller maps any withheld marker to the guard marker).
-    """
-    if not isinstance(response_text, str):
-        return "[OUTPUT_WITHHELD:invalid_text]"
-    if not response_text:
-        return None
-    text = response_text
-    changed = False
-    n = 0  # count of parenthetical pattern substitutions
-    # Layer 1: prose parenthetical credentials
-    if PAREN_LABEL_RE.search(text):
-        new_text, n = PAREN_CRED_RE.subn(lambda m: "*** " + m.group(2), text)
-        if n > 0:
-            text = new_text
-            changed = True
-    # Layer 2: Hermes builtin redaction
-    native_changed = False
-    try:
-        from agent.redact import redact_sensitive_text
-        redacted = redact_sensitive_text(text)
-        if redacted != text:
-            text = redacted
-            changed = True
-            native_changed = True
-    except ImportError:
-        # Running outside Hermes (tests, standalone) — skip builtin
-        return "[OUTPUT_WITHHELD:redactor_unavailable]"
-    except Exception as exc:
-        logger.warning("[guard] native redactor failed (%s)", type(exc).__name__)
-        return "[OUTPUT_WITHHELD:redactor_failed]"
-    if n > 0:
-        logger.info("[guard] Redacted %d parenthetical pattern(s) in LLM response", n)
-    if native_changed:
-        logger.info("[guard] Native redactor changed LLM response")
-    if changed:
-        return text
-    return None
-
 
 
 def _work_roots():
@@ -148,6 +92,9 @@ def _normalize_root(value):
 
 
 _MAX_ROOTS = 32
+# How many recent record ids a session keeps for rollback; the test shrinks it.
+RECORD_WINDOW = 1024
+
 
 def _remember_root(s, root):
     """Record one work root, keeping the set bounded to the directories the session uses now.
@@ -244,7 +191,7 @@ def _path_end(text, end):
             return last
         if _looks_like_file(text[:pos].rsplit('/', 1)[-1]):
             return last
-        if '/' in token or '\\' in token or _looks_like_file(token):
+        if _looks_like_file(token) or token.endswith('/') or token.startswith(('./', '../')) or (('/' in token or '\\' in token) and not re.fullmatch(r'[a-z]+[/\\][a-z]+', token)):
             last = pos = token_end
             continue
         return last
@@ -366,6 +313,10 @@ class Session:
     size: int = 0
     roots: set = field(default_factory=_work_roots)
     root_order: list = field(default_factory=list)
+    # (sequence, record id) for the review records this session wrote, newest last, so a
+    # rolled-back request can take its own candidates off disk again.
+    recent: list = field(default_factory=list)
+    recent_seq: int = 0
 
 class Guard:
     """Bounded memory only. Expiry loses restoration, never forwards a forgotten map."""
@@ -388,6 +339,8 @@ class Guard:
         for key,s in list(self.sessions.items()):
             if now-s.touched > self.limits[3]:
                 self.sessions.pop(key,None)
+                # The end hook never runs for an evicted session, so its candidates go here.
+                review_queue.purge_session(s.nonce)
         if sid not in self.sessions:
             if len(self.sessions)>=self.limits[0]: raise ValueError('session capacity')
             self.sessions[sid]=Session()
@@ -410,17 +363,31 @@ class Guard:
 
     @staticmethod
     def _snapshot_session(s):
-        return ({t:Entry(e.value,e.kind) for t,e in s.entries.items()},dict(s.reverse),s.size)
+        return ({t:Entry(e.value,e.kind) for t,e in s.entries.items()},dict(s.reverse),s.size,
+                list(s.recent),s.recent_seq)
 
     @staticmethod
     def _restore_session(s,snap):
-        s.entries,s.reverse,s.size=snap
+        entries,reverse,size,recent,seq=snap
+        # A rolled-back request must not leave its candidates on disk either. The window is
+        # bounded, so when it no longer reaches back to the snapshot the whole session's
+        # rows go: over-purging this session is safe, leaving them behind is not.
+        if s.recent and s.recent[0][0] > seq + 1:
+            review_queue.purge_session(s.nonce)
+        else:
+            for recorded,record_id in s.recent:
+                if recorded > seq and review_queue.purge(record_id) < 0:
+                    # The rewrite failed and the row is still on disk. Defer that one id,
+                    # not the session: the rows staged before the snapshot stay.
+                    review_queue.defer_record(record_id)
+        s.entries,s.reverse,s.size=entries,reverse,size
+        s.recent,s.recent_seq=list(recent),seq
 
     def spans(self,text,s=None):
         if len(text)>131_072:return [(0,len(text),'SECRET','oversize_text')]
         spans=[]
-        # Every detection carries the rule that produced it, and a merged span
-        # keeps the rule of the detection that opened it.
+        # Every detection carries the rule that produced it: the reviewer sees why a value was
+        # masked, and a merged span keeps the rule of the detection that opened it.
         def add(a,b,kind,rule):
             if a<b: spans.append((a,b,kind,rule))
         for pat,rule in ((cred.TOKEN_SHAPES,'token_shape'),(cred.TELEGRAM_TOKEN,'telegram_token'),
@@ -516,7 +483,12 @@ class Guard:
                 add(start,m.start()+at,'SECRET','url_userinfo')
         for pat,kind,rule in [(EMAIL,'PII','email'),(PHONE,'PII','phone'),(NUMBER,'PII','long_number')]:
             if pat is EMAIL and '@' not in text:continue
-            for m in pat.finditer(text): add(*m.span(),kind,rule)
+            for m in pat.finditer(text):
+                if pat is NUMBER and not _number_sensitive(text,m.start(),m.end()):continue
+                if pat is PHONE:
+                    digits=''.join(char for char in m[0] if char.isdigit())
+                    if not ((digits.startswith('62') and 11<=len(digits)<=14) or (digits.startswith('08') and 10<=len(digits)<=13 and digits[2] in '123456789')):continue
+                add(*m.span(),kind,rule)
         urls=[m.span() for m in URL.finditer(text)]
         if len(urls)>256:return [(0,len(text),'SECRET','url_cap')]
         for m in PATH.finditer(text):
@@ -538,14 +510,97 @@ class Guard:
             else: merged.append((a,b,k,rule))
         return merged
 
+    @staticmethod
+    def line_context(text,start,end,spans):
+        """One bounded line around a candidate, with the other candidates on it masked."""
+        line_start=text.rfind('\n',0,start)+1
+        line_end=text.find('\n',end)
+        if line_end<0:line_end=len(text)
+        parts=[];cursor=line_start;offset=None
+        for a,b,_k,_r in spans:
+            if b<=line_start or a>=line_end:continue
+            if a<=start and b>=end:
+                # The candidate itself is left out of the context, but its place in the
+                # built line is what the crop below has to centre on.
+                offset=len(''.join(parts))+max(0,start-cursor)
+                continue
+            left=max(a,line_start);right=min(b,line_end)
+            if left<cursor:continue
+            parts.append(text[cursor:left]);parts.append('[HG]');cursor=right
+        parts.append(text[cursor:line_end])
+        raw=''.join(parts)
+        line=raw.strip()
+        if len(line)<=review_queue.MAX_CONTEXT:return line
+        lead=len(raw)-len(raw.lstrip())
+        offset=max(0,(offset if offset is not None else start-line_start)-lead)
+        begin=max(0,offset-review_queue.MAX_CONTEXT//2)
+        head='\u2026' if begin else ''
+        room=review_queue.MAX_CONTEXT-len(head)-1
+        return head+line[begin:begin+room]+'\u2026'
+
+    def _withheld(self,s,rule,text):
+        """Record a payload the guard withheld whole, as the candidate a reviewer can see.
+
+        The queue bounds a span at ``MAX_SPAN``, so the row carries the start of the
+        withheld text and says so; the alternative is a mask nobody can review.
+        """
+        self._record(s,kind='SECRET',rule=rule,value=text[:review_queue.MAX_SPAN],
+                     context='withheld whole: {0} characters'.format(len(text)))
+
+    def _record(self,s,**candidate):
+        """Record one candidate and remember its id, so a rolled-back request can drop it."""
+        record_id=review_queue.record(session=s.nonce,**candidate)
+        if record_id:
+            s.recent_seq+=1
+            s.recent.append((s.recent_seq,record_id))
+            del s.recent[:-RECORD_WINDOW]
+        return record_id
+
+    def _text_by_line(self,text,s):
+        # A cap on one line must not withhold the lines after it. Fewer than
+        # two lines (a trailing newline included) has nowhere to fall back to,
+        # a PEM block is withheld whole rather than line by line, and over
+        # 4096 lines the per-line cost itself breaks the scan budget, so the
+        # whole text is withheld instead. The PEM gate is case-insensitive and
+        # tolerates a header split across lines (PRIVATE / KEY).
+        lines = text.splitlines()
+        if '\n' not in text or re.search(r'BEGIN[\s\S]{0,40}PRIVATE[\s\S]{0,8}KEY',text,re.I) or len(lines) < 2 or len(lines) > 4096:
+            return None
+        # Neighbour-line context: a number whose sensitive context sits on the
+        # previous line would lose that context in the per-line scan below, so
+        # mask sensitive bare numbers against the full text first.
+        found = [(m.start(),m.end()) for m in NUMBER.finditer(text) if _number_sensitive(text,m.start(),m.end())]
+        found_spans = [(a,b,'PII','long_number') for a,b in found]
+        for a,b in found:
+            self._record(s,kind='PII',rule='long_number',value=text[a:b],
+                         context=self.line_context(text,a,b,found_spans))
+        for a,b in reversed(found):
+            text = text[:a] + self.remember(s,text[a:b],'PII') + text[b:]
+        parts = []
+        for chunk in text.splitlines(keepends=True):
+            if chunk.endswith('\n'):
+                parts.append(self.text(chunk,s))
+            else:
+                # The JSON-lines structural scan needs a newline; lend one and
+                # take it back unless the chunk was withheld whole.
+                result = self.text(chunk+'\n',s)
+                if result.endswith('\n') and result != MARKER:
+                    result = result[:-1]
+                parts.append(result)
+        return ''.join(parts)
+
     def text(self,text,s):
         # Obfuscated sensitive labels are ambiguous by design: hide the whole value
         # rather than risk an incorrect span replacement or a partial leak.
         if _has_obfuscated_sensitive_assignment(text):
+            self._withheld(s,'obfuscated_label',text)
             return MARKER
         # Exact registered literals are masked even when the surrounding label is absent.
         # Placeholder-looking user input never creates a mapping.
         if len(text)>131_072:
+            lined=self._text_by_line(text,s)
+            if lined is not None:return lined
+            self._withheld(s,'oversize_text',text)
             return MARKER
         # A prompt may mix prose with standalone JSON lines. Whole-string json.loads()
         # misses those lines, while regex-only scanning can miss nested name/value pairs.
@@ -569,7 +624,11 @@ class Guard:
                 rebuilt.append(body+ending)
             if changed:text="".join(rebuilt)
         low=text.lower()
-        if text.count('@')>256 or low.count('bearer')+low.count('basic')>256:return MARKER
+        if text.count('@')>256 or low.count('bearer')+low.count('basic')>256:
+            lined=self._text_by_line(text,s)
+            if lined is not None:return lined
+            self._withheld(s,'at_flood',text)
+            return MARKER
         if re.search(r'<HG:',text,re.I) and any(m[0] not in s.entries for m in TOKEN.finditer(text)):
             return MARKER
         if re.search(r'<HG:',TOKEN.sub('',text),re.I):return MARKER
@@ -578,6 +637,9 @@ class Guard:
         scan=TOKEN.sub(lambda m:' '*len(m[0]) if m[0] in s.entries else m[0],text)
         spans=self.spans(scan,s)
         if len(spans)>512:
+            lined=self._text_by_line(text,s)
+            if lined is not None:return lined
+            self._withheld(s,'span_cap',text)
             return MARKER
         clean=[]
         for a,b,k,rule in sorted(spans,key=lambda t:(t[0],-(t[1]-t[0]))):
@@ -585,6 +647,11 @@ class Guard:
             if clean and a<clean[-1][1]:
                 x,y,old,first=clean[-1];clean[-1]=(x,max(y,b),'SECRET' if 'SECRET' in (old,k) else old,first)
             else:clean.append((a,b,k,rule))
+        # Record every candidate before masking: the reviewer needs the value and the line it
+        # came from, and both are gone from this text once the token replaces them.
+        for a,b,k,rule in clean:
+            self._record(s,kind=k,rule=rule,value=text[a:b],
+                          context=self.line_context(text,a,b,clean))
         for a,b,k,_rule in reversed(clean):
             text=text[:a]+self.remember(s,text[a:b],k)+text[b:]
 
@@ -627,6 +694,8 @@ class Guard:
             if key in {'image_url','data','b64_json','file_data','audio','bytes','signature','thoughtSignature','encrypted_content'} or obj.startswith('data:'):return MARKER
             if key in STRUCTURE:
                 if self.spans(obj,s):
+                    # The value is withheld, but a person should still see the candidate.
+                    self._record(s,kind='SECRET',rule='structural_key',value=obj,field=key)
                     return MARKER
                 return obj
             # Credential headers are secrets even without a scheme or with a
@@ -634,6 +703,7 @@ class Guard:
             # rewriting rather than silently changing transport controls.
             if key.lower() in AUTH_KEYS:
                 if obj in s.entries or not obj:return obj
+                self._record(s,kind='SECRET',rule='auth_header',value=obj,field=key)
                 return self.remember(s,obj,'SECRET')
             # JSON text is still content. Walk decoded containers using the same
             # bounded policy as real objects, including name/value indirection.
@@ -656,12 +726,14 @@ class Guard:
                     if obj and not cred._secret_skip(obj):
                         # Schema type shorthand is structure only inside a schema definition.
                         if cred._is_schema_path(path) and obj.strip().lower() in cred._SCHEMA_TYPES:return obj
+                        self._record(s,kind='SECRET',rule='field_key',value=obj,field=key)
                         return self.remember(s,obj,'SECRET')
                 elif obj and not cred._looks_like_reference(obj):
+                    self._record(s,kind=effective,rule='field_key',value=obj,field=key)
                     return self.remember(s,obj,effective)
             return self.text(obj,s)
         if isinstance(obj,dict):
-            if any(not isinstance(k,str) or self.spans(k,s) or _invisible_sensitive_name(k) for k in obj):
+            if any(not isinstance(k,str) or any(kind in {'SECRET','PII'} for _a,_b,kind,_r in self.spans(k,s)) or _invisible_sensitive_name(k) for k in obj):
                 return MARKER
             if obj.get('type') in {'image_url','input_image','image','audio','input_audio','file','input_file'}:
                 return {'type':'text','text':'[GUARD_WITHHELD_MEDIA: cover sensitive content locally]'}
@@ -670,6 +742,7 @@ class Guard:
         if isinstance(obj,(list,tuple)):return [self.walk(v,s,key,depth+1,path+(i,)) for i,v in enumerate(obj)]
         if isinstance(obj,(int,float)) and not isinstance(obj,bool):
             if isinstance(key,str) and (key.lower() in AUTH_KEYS or cred.classify_field(key)=='SECRET' or key.lower() in {'mongodb_uri','database_url','redis_url','connection_string'}):
+                self._record(s,kind='SECRET',rule='field_key_number',value=str(obj),field=key)
                 return self.remember(s,str(obj),'SECRET')
             return obj
         if obj is None or isinstance(obj,bool):return obj
@@ -815,6 +888,7 @@ class Guard:
                 text=self.text(response_text,s)
                 # Native redaction runs BEFORE allowed CLI restoration. The map
                 # remains the sole restoration authority; secrets never restore.
+                from .output_redact import redact_output
                 redacted=redact_output(text)
                 if redacted is not None:
                     if redacted.startswith("[OUTPUT_WITHHELD:"):
@@ -859,7 +933,11 @@ class Guard:
 
     def close(self,session_id='',**kwargs):
         try:
-            with self.lock:self.sessions.pop(session_id,None)
+            with self.lock:s=self.sessions.pop(session_id,None)
+            # The queue outlives the mapping only until the session ends: nothing is left on disk
+            # to review once the values can no longer be restored. A purge that cannot finish
+            # writes its nonce down first, so the next queue operation retries it.
+            if s is not None:review_queue.purge_session(s.nonce)
         except Exception:
             pass  # teardown must never break the host session loop
 

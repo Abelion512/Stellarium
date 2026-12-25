@@ -1,6 +1,6 @@
 # Verification scope
 
-This document records the original eight `ui` kinds and, in the photo-cards section below, the added media directives, external image loading and their separate acceptance gaps. Deterministic and fake-SDK harness results are not live-host proof.
+This document records the original eight `ui` kinds. The added media directives, external image loading and their separate acceptance gaps are scoped in [PHOTO-VERIFICATION.md](PHOTO-VERIFICATION.md).
 
 ## Reproduce deterministic tests
 
@@ -20,8 +20,9 @@ No provider keys, host credentials, live chat or installation changes are needed
 
 ## Deterministic results
 
-- Python: 15 contract tests defined across `tests/test_directive_contract.py`
-  (9) and `tests/test_listing_contract.py` (6).
+- Python: 16 contract tests defined across `tests/test_directive_contract.py`
+  (10) and `tests/test_listing_contract.py` (6), including exact balanced
+  directive output and invalid-title refusal controls.
 - React 19 DOM: 45 interaction tests defined in
   `tests/runtime/interaction.test.mjs` plus 7 photo tests in
   `photo.test.mjs` (52 total, matching the `npm test` count); zero skips in the last recorded run. Actual component code is compiled by
@@ -34,17 +35,16 @@ No provider keys, host credentials, live chat or installation changes are needed
   Wizard toggles, owner-addressed sends, edited form payload, reload persistence,
   cross-owner isolation, composer refusal, trace expansion and 390px
   no-horizontal-overflow assertions passed.
-- Desktop and 390px layouts were inspected in an earlier harness run for
-  readable controls and no clipping. Generated screenshots and the smoke
-  report now go to the harness artifacts output directory and are not committed
-  as current proof. Harness renders are not the installed live host.
+- `aero-desktop.png` and `aero-mobile.png` were visually inspected for readable
+  controls and no clipping. `browser-report.json` records the deterministic
+  smoke. These images are test-harness renders, not the installed live host.
 - Expanded learning controls: multi/single choice, explicit note submit, isolated
   radio groups, missing-owner/overflow refusal, owner reset, local flow details,
   exact chart/table values, fractional/zero bar scales and catalog/skill/contract
   consistency pass. Fourteen malformed data cases visibly refuse controls.
-- New choice/flow/chart desktop and 390px layouts were inspected in an earlier
-  harness run; generated screenshots are not committed. Arrows follow the
-  sequence in both layouts. These new kinds are not live-tested.
+- New choice/flow/chart screenshots are `aero-learning-desktop.png` and
+  `aero-learning-mobile.png`. Desktop and 390px mobile were inspected; arrows
+  follow the sequence in both layouts. These new kinds are not live-tested.
 
 The fake SDK reports a focused chat different from the card owner. Missing owner,
 malformed storage, unsupported version/kind, streaming, text injection and capped
@@ -147,90 +147,6 @@ No permanent installation, paid model switch, merge or host restart occurred.
 Live screenshots were inspected and delivered privately to the owner; they are
 not published here because they contain unrelated workspace/UI context.
 
-## Photo cards: verification scope
-
-`visualcard`/`visualcards` are a partial reference-imitation addition, not
-completion of a full Intelligent UI outcome. They preserve the twelve `ui`
-kinds and, by themselves, prove no permanent installation, provider
-activation, spending or map dependency. `desktop/src/aero-baseline.js`
-preserves the PR30 head (`495624de`) renderer lineage; recorded source and
-bundle hashes from the former photo scope were superseded by later rebuilds,
-so hash the current source and the bundle rebuilt by
-`tests/runtime/build-plugin.mjs` instead of attributing an older bundle's
-results to current files. `desktop/src/index.mjs` adds the photo directives
-to the existing registration; a public SDK session change, renderer-owner
-change and unmount close a retained viewer, X/Escape restore the original
-photo trigger, and navigation does not restore focus to the old card. Harness
-adapters select the `ui` registration by name, not by position, and use
-deterministic session IDs.
-
-Evidence levels, as recorded for the bundles exercised then (historical
-scope, not current live-host proof):
-
-- Python contracts: preserved readable `ui` source/catalog contract; not
-  bundle behavior or the full media contract.
-- DOM interaction and photo schema/negative-input tests: combined bundle with
-  fake SDK/storage; bounds, URL refusal, required price/note pair, missing
-  fields/types/nonplain objects, group atomic refusal and streaming status;
-  not real host delivery, model choice/generation, remote-media trust or data
-  accuracy.
-- Chromium legacy smoke and photo browser: pinned parser, fake SDK
-  atoms/composer at 320/390/1280; viewer boundary/zoom/close/owner switch,
-  unsafe values and zero sends; not full Hermes or live model output.
-- Native-module 10-group run (private v8 candidate): actual host
-  Markdown/SDK module graph with cached-image interception and separate
-  focus delta; not full shell or model selection.
-- Independent combined-v8 full-shell check: manual fixture in isolated
-  Hermes at desktop 1280 and mobile 390, all legacy types plus 2 photo
-  cards, real touch scroll, X/Escape exact opener focus, actual
-  SDK-navigation close and saved combined reopen; not real model
-  generation, every legacy action permutation, universal listener cleanup
-  or unpatched-core compatibility.
-
-A later combined-v8 probe sent an exact structured form payload as a
-message in its owning session (scripted fake-provider acknowledgment, not
-live-model proof); repeated reopen/close showed one viewer and no page
-errors, which does not prove every listener is absent. No earlier v7/v7.3
-pass counts as combined-v8 acceptance, and the combined-v8 matrix belongs
-to its earlier bundle, not later rebuilds.
-
-An independent targeted full-host smoke of a recorded bundle passed a/b photo
-order, legacy-title overflow at 1280, viewer Escape/X focus restore,
-programmatic session-change clearing with composer focus, and zero page
-errors; it did not repeat the full earlier matrix.
-
-Committed photo screenshots are removed and are not current proof; they were
-deterministic harness images, not a user account, reference conversation,
-full Hermes shell or model output, and the repeated family illustration was
-labeled, not variant-photo evidence. The original fixture source is the
-Raspberry Pi product page at https://www.raspberrypi.com/products/raspberry-pi-5/ ;
-browser CI uses a synthetic image rather than claiming photo provenance.
-
-Reference gaps remain: the reference had plain (non-button) titles and
-photo-click-only viewing, plus download/image-type controls absent here; this
-implementation makes the title a button, opens a detail dialog from
-title/body clicks, and opens only the viewer from image clicks.
-Native-mobile reference behavior was not established; the horizontal mobile
-row is tested usability, not exact mobile fidelity. Fresh varied unseen
-real-model selection, correct model-emitted serialization and sourced
-media/data have NOT been proved for this photo path; a skill edit is not
-acceptance evidence, unknown price/stock/tax/shipping stay visible, and no
-purchase or winner is claimed. HTTPS validation and referrer suppression do
-not establish that an arbitrary media endpoint is safe or accurate.
-
-The full-shell/native-module harness used a separate focus-retry core delta
-that is not included in this plugin; the plugin adds no core edit. In one
-ordinary A/B run per variant, pointer/key use behaved the same with and
-without that delta (zoom focused on open, exact trigger restored on
-Escape/X, zero page errors); a limited adversarial race reproduction kept
-trigger focus only with the delta. That is race-hardening evidence, not proof
-that ordinary use fails or improves, and no safe plugin-only workaround is
-established because the public composer SDK exposes no retry-cancellation or
-overlay-ownership API. Broad unpatched-core compatibility still needs its own
-review. Maps shipped later as a bounded `map` kind (see `USAGE.md`); video and
-other interaction families are not complete merely because this photo
-boundary works.
-
 ## Limits and open findings
 
 - This is one real provider/session smoke, not a promise that every model will
@@ -249,3 +165,7 @@ boundary works.
   A passing gate is not a zero-issue claim.
 - An unrelated Gemini side pane already had a React render error before this
   smoke. Aero testing does not fix or validate that plugin.
+
+The optional `live/live_webapp_smoke.py` requests an explicit directive and is not
+run in CI. The ordinary-request smoke described above was a separate manual
+live-host check, not a claim that this optional script was run.

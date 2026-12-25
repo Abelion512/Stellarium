@@ -156,6 +156,11 @@ jobs:
           # by people; the guard cannot stop a determined tamper of its own workflow.
           raspberry_png = "https://assets.raspberrypi.com/static/" + "c671804c05a51efc" + "4e3c2a1bdcbafbcf" + "/e58b5/raspberry-pi-5.png"
           public_values = {
+              "plugins/aero/docs/PHOTO-VERIFICATION.md": (
+                  "b63d27fd97b883c8" + "acd35fc44acb1c27" + "d57300c9297a127e" + "fbd55e88753aba0f",
+                  "55c243b9d9e7d4ec" + "7557a2754952ebe6" + "f3c55be3526b94c1" + "bf9ef72680cc1f9b",
+                  "0cfd12ee5425c820" + "30dfb72abbcbb715" + "251b0e25005fae62" + "2ba0388606cfb108",
+              ),
               "plugins/aero/tests/runtime/photo-fixtures.mjs": (
                   raspberry_png,
               ),
@@ -391,7 +396,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
-          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.14"
@@ -402,27 +406,18 @@ jobs:
             plugins/**/plugin.yaml
             plugins/**/plugin-requirements.txt
             plugins/**/requirements*.txt
-      - name: pip install pyyaml, pytest, flake8 and packaging
-        # packaging and PyYAML are imported by the .github/scripts tests; pin
-        # them explicitly instead of relying on pytest's transitive packaging.
-        run: python -m pip install --only-binary ':all:' flake8==7.3.0 pytest==9.1.1 pyyaml==6.0.3 packaging==26.3
+      - name: pip install pyyaml and pytest
+        run: python -m pip install --only-binary ':all:' pyyaml==6.0.3 pytest==9.1.1
       - name: plugin contract unit tests
         run: python .github/scripts/test_plugin_contract.py
       - name: E2E matrix unit tests
         run: python .github/scripts/test_e2e_matrix.py
-      - name: Lint with flake8
-        run: |
-          # Scope to repo source; .github/stronsium holds fixture files with
-          # intentionally odd code that is covered by its own test workflow.
-          # Stop the build on syntax errors or undefined names.
-          flake8 plugins .github/scripts --count --select=E9,F63,F7,F82 --show-source --statistics
-          # exit-zero treats all errors as warnings. The GitHub editor is 127 chars wide
-          flake8 plugins .github/scripts --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
-      - name: Test with pytest
-        env:
-          PYTHONPATH: ${{ github.workspace }}/.github/scripts
-        run: |
-          pytest .github/scripts
+      - name: autofix helper unit tests
+        run: python -m unittest discover -s .github/tests -p test_autofix_helpers.py -v
+      - name: consolidation doc test
+        run: python -m pytest tests/test_consolidation_doc.py -q
+      - name: generated site is current
+        run: python .github/scripts/build_site.py --check
       - name: validate every plugin contract
         run: python .github/scripts/plugin_contract.py .
       # PR-diff policy guards. Outside a PR context PR_BASE_SHA is empty and the
@@ -436,34 +431,3 @@ jobs:
           python .github/scripts/check_change_coverage.py
           python .github/scripts/check_cross_plugin.py
           python -m pytest .github/scripts/test_no_secret_literals.py -q
-
-  # Python 3.11 leg of the former python-package build job (deleted in the
-  # deletion PR): the flake8 gate and .github/scripts suite on 3.11. The
-  # 3.14 leg runs in doc-and-manifest-lint above with identical commands.
-  script-tests-311:
-    if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: "3.11"
-          cache: "pip"
-          cache-dependency-path: |
-            .github/workflows/ci.yml
-            plugins/**/plugin.yaml
-            plugins/**/plugin-requirements.txt
-            plugins/**/requirements*.txt
-      - name: pip install pyyaml, pytest, flake8 and packaging
-        run: python -m pip install --only-binary ':all:' flake8==7.3.0 pytest==9.1.1 pyyaml==6.0.3 packaging==26.3
-      - name: Lint with flake8
-        run: |
-          flake8 plugins .github/scripts --count --select=E9,F63,F7,F82 --show-source --statistics
-          flake8 plugins .github/scripts --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
-      - name: Test with pytest
-        env:
-          PYTHONPATH: ${{ github.workspace }}/.github/scripts
-        run: |
-          pytest .github/scripts

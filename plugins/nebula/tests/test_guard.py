@@ -267,7 +267,7 @@ def test_round_trip_abelion_username_mask_restore_local_only(monkeypatch):
     # in standalone tests the redactor is unavailable, so bypass it with monkeypatch.
     def fake_redact(text, **kwargs):
         return None
-    monkeypatch.setattr("nebula.guard.redact_output", fake_redact)
+    monkeypatch.setattr("nebula.output_redact.redact_output", fake_redact)
 
     restored = [guard.output(t, session_id=session_id, platform="cli") for t in tokens]
 
