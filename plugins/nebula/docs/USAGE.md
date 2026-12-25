@@ -21,7 +21,7 @@ Two edges of that file are deliberate. Order comes from the file: a row's `pos` 
 
 The pinned-core E2E is [`../e2e/test_privacy_wire.py`](../e2e/test_privacy_wire.py), plus [`../e2e/test_angle_placeholder_wire.py`](../e2e/test_angle_placeholder_wire.py) for angle-placeholder forms. CI runs it against the exact fork SHA in the repository workflow; it does not certify unmodified stock Hermes. Local instructions are in [`../e2e/README.md`](../e2e/README.md).
 
-Plugin skill coverage is documented in [`PLUGIN_SKILLS.md`](PLUGIN_SKILLS.md). Ideas and features are tracked in [`PLUGIN_IDEAS.md`](PLUGIN_IDEAS.md).
+Plugin skill coverage is documented in [`PLUGIN_SKILLS.md`](PLUGIN_SKILLS.md). Ideas and features are tracked in [`PLUGIN_IDEAS.md`](PLUGIN_IDEAS.md). Nebula-vs-pinned-Hermes-native redact differentiation, internet sources consulted, and the false-positive reductions (implemented, unit-tested, not E2E-proven) are documented in [`REDACT_LANDSCAPE.md`](REDACT_LANDSCAPE.md).
 
 | Desired behavior | Implemented | Proven by E2E |
 |---|---|---|
@@ -41,5 +41,7 @@ Plugin skill coverage is documented in [`PLUGIN_SKILLS.md`](PLUGIN_SKILLS.md). I
 | `sessionid`/`JSESSIONID` JSON fields and assignments are denied as session material in required mode; generic `session_id` process identifiers are not treated as credentials | Yes (`Guard.session_material`; unit: [tests](../tests/test_guard_adversarial.py)) | Not covered by an E2E |
 | A masked value can be reviewed by a person, with the rule that caught it | Yes: `review_queue.py` writes span, rule, kind, one context line with the other candidates masked, and the session id to a bounded 0600 JSONL file; `review_ui.py` serves a loopback-only card stack over it | No; unit tests only ([review_queue](../tests/test_review_queue.py), [review_ui](../tests/test_review_ui.py), [caps](../tests/test_review_queue_caps.py)) |
 | A denied required request does not consume session budget: staged entries and kind upgrades from that request are rolled back | Yes (`Guard.required_policy` snapshot/rollback; unit: [tests](../tests/test_guard_adversarial.py)) | Not covered by an E2E |
+| Bare long numbers are masked only on a Luhn checksum, NIK date-structure, or a PII context window (`nik`/`ktp`/`kartu`/`rekening`/`card`...), with labeled field/label masking unchanged, and phone digits are bounded (`62`: 11-14, `08`: 10-13 with third digit nonzero). Guard wire only; standalone `pii_middleware` patterns remain ungated by design | Yes (unit: [tests](../tests/test_false_positive_reductions.py)) | No; unit tests only |
+| Oversize, span-capped, or `@`-flood text is contained per line: a dense line is withheld and the remaining lines are masked normally, while PEM-containing oversize text and single-line oversize text are still withheld whole (fail-closed); text over 4096 lines is still withheld whole; a per-line MARKER still denies the whole required-mode request (containment is at text level) | Yes (unit: [tests](../tests/test_false_positive_reductions.py)) | No; unit tests only |
 
 Build or change this feature: edit the code, update this table, and change or add the matching test in the same commit. A behavior moves to "Proven" only when its E2E passes; a failing E2E stays failing and is listed here.

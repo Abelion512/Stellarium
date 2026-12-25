@@ -6,8 +6,10 @@ variant test, not as a proposed new policy:
 - Prose amounts in everyday separator forms (``Rp2,8 triliun``,
   ``Rp 2.800.000.000.000``) are benign text and stay unchanged.
 - A bare 16+-digit numeric run is masked by the stateless mask helper
-  (``[REDACTED]_LONG_NUMBER``) and by the active session Guard's placeholder
-  on the outgoing request wire. The caller's request is never mutated.
+  (``[REDACTED]_LONG_NUMBER``). The active session Guard wire now gates bare
+  runs on checksum/context/NIK structure, so this synthetic run (fails Luhn
+  and NIK structure, no sensitive context) stays on the wire. The caller's
+  request is never mutated.
 """
 
 import json
@@ -65,7 +67,7 @@ def test_numeric_2_8_trilliun_run_masked_in_middleware_request(text):
 
 
 @pytest.mark.parametrize("text", NUMERIC_RUN_TEXTS)
-def test_numeric_2_8_trilliun_run_masked_on_active_guard_wire(text):
+def test_numeric_2_8_trilliun_run_stays_on_active_guard_wire(text):
     result = Guard().required_policy(
         "request",
         request={"model": "synthetic", "messages": [{"role": "user", "content": text}]},
@@ -73,5 +75,4 @@ def test_numeric_2_8_trilliun_run_masked_on_active_guard_wire(text):
     )
     assert result["allow"] is True
     wire = json.dumps(result["request"], ensure_ascii=False)
-    assert TRILLIUN_DIGITS not in wire
-    assert "<HG:" in wire
+    assert TRILLIUN_DIGITS in wire

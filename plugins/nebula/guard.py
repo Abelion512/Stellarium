@@ -23,6 +23,39 @@ TOKEN = re.compile(r'<HG:[0-9a-f]{24}:[0-9a-f]{24}>')
 EMAIL = re.compile(r'(?<![\w.+-])[\w.+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}')
 PHONE = re.compile(r'(?<![\w\d])(?:\+62|62|08)[\d -]{7,16}\d(?!\d)')
 NUMBER = re.compile(r'(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)')
+# Bare runs are often amounts/ids; gate them on checksum, context or NIK
+# structure. Labeled values still mask via the field_name/pii_label paths.
+_NUMBER_CONTEXT = ('nik', 'ktp', 'npwp', 'kartu', 'card', 'rekening', 'account',
+                   'iban', 'passport', 'paspor', 'telepon', 'phone', 'norek',
+                   'nasabah', 'tabungan', 'giro', 'handphone', 'nomor hp', 'no hp', 'whatsapp')
+
+
+def _luhn(digits):
+    total = 0
+    for index, char in enumerate(reversed(digits)):
+        digit = int(char)
+        if index % 2:
+            digit *= 2
+            if digit > 9:
+                digit -= 9
+        total += digit
+    return bool(digits) and total % 10 == 0
+
+
+def _number_sensitive(text, start, end):
+    digits = ''.join(char for char in text[start:end] if char.isdigit())
+    if not 12 <= len(digits) <= 19:
+        return False
+    window = (text[max(0, start - 48):start] + ' ' + text[end:end + 24]).lower()
+    if any(word in window for word in _NUMBER_CONTEXT):
+        return True
+    if _luhn(digits):
+        return True
+    return (len(digits) == 16 and digits[:2] != '00'
+            and (1 <= int(digits[6:8]) <= 31 or 41 <= int(digits[6:8]) <= 71)
+            and 1 <= int(digits[8:10]) <= 12)
+
+
 PATH = re.compile(r'(?<![\w:/])(?:/(?!/)[A-Za-z0-9_.-]+/|~/|[A-Za-z]:\\)[^\s"\'<>;,\]\[(){}]+')
 URL = re.compile(r'\b[a-z][a-z0-9+.-]{0,31}://[^\s<>"\']+',re.I)
 PEM = re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)')
@@ -158,7 +191,7 @@ def _path_end(text, end):
             return last
         if _looks_like_file(text[:pos].rsplit('/', 1)[-1]):
             return last
-        if '/' in token or '\\' in token or _looks_like_file(token):
+        if _looks_like_file(token) or token.endswith('/') or token.startswith(('./', '../')) or (('/' in token or '\\' in token) and not re.fullmatch(r'[a-z]+[/\\][a-z]+', token)):
             last = pos = token_end
             continue
         return last
@@ -450,7 +483,12 @@ class Guard:
                 add(start,m.start()+at,'SECRET','url_userinfo')
         for pat,kind,rule in [(EMAIL,'PII','email'),(PHONE,'PII','phone'),(NUMBER,'PII','long_number')]:
             if pat is EMAIL and '@' not in text:continue
-            for m in pat.finditer(text): add(*m.span(),kind,rule)
+            for m in pat.finditer(text):
+                if pat is NUMBER and not _number_sensitive(text,m.start(),m.end()):continue
+                if pat is PHONE:
+                    digits=''.join(char for char in m[0] if char.isdigit())
+                    if not ((digits.startswith('62') and 11<=len(digits)<=14) or (digits.startswith('08') and 10<=len(digits)<=13 and digits[2] in '123456789')):continue
+                add(*m.span(),kind,rule)
         urls=[m.span() for m in URL.finditer(text)]
         if len(urls)>256:return [(0,len(text),'SECRET','url_cap')]
         for m in PATH.finditer(text):
@@ -518,6 +556,39 @@ class Guard:
             del s.recent[:-RECORD_WINDOW]
         return record_id
 
+    def _text_by_line(self,text,s):
+        # A cap on one line must not withhold the lines after it. Fewer than
+        # two lines (a trailing newline included) has nowhere to fall back to,
+        # a PEM block is withheld whole rather than line by line, and over
+        # 4096 lines the per-line cost itself breaks the scan budget, so the
+        # whole text is withheld instead. The PEM gate is case-insensitive and
+        # tolerates a header split across lines (PRIVATE / KEY).
+        lines = text.splitlines()
+        if '\n' not in text or re.search(r'BEGIN[\s\S]{0,40}PRIVATE[\s\S]{0,8}KEY',text,re.I) or len(lines) < 2 or len(lines) > 4096:
+            return None
+        # Neighbour-line context: a number whose sensitive context sits on the
+        # previous line would lose that context in the per-line scan below, so
+        # mask sensitive bare numbers against the full text first.
+        found = [(m.start(),m.end()) for m in NUMBER.finditer(text) if _number_sensitive(text,m.start(),m.end())]
+        found_spans = [(a,b,'PII','long_number') for a,b in found]
+        for a,b in found:
+            self._record(s,kind='PII',rule='long_number',value=text[a:b],
+                         context=self.line_context(text,a,b,found_spans))
+        for a,b in reversed(found):
+            text = text[:a] + self.remember(s,text[a:b],'PII') + text[b:]
+        parts = []
+        for chunk in text.splitlines(keepends=True):
+            if chunk.endswith('\n'):
+                parts.append(self.text(chunk,s))
+            else:
+                # The JSON-lines structural scan needs a newline; lend one and
+                # take it back unless the chunk was withheld whole.
+                result = self.text(chunk+'\n',s)
+                if result.endswith('\n') and result != MARKER:
+                    result = result[:-1]
+                parts.append(result)
+        return ''.join(parts)
+
     def text(self,text,s):
         # Obfuscated sensitive labels are ambiguous by design: hide the whole value
         # rather than risk an incorrect span replacement or a partial leak.
@@ -527,6 +598,8 @@ class Guard:
         # Exact registered literals are masked even when the surrounding label is absent.
         # Placeholder-looking user input never creates a mapping.
         if len(text)>131_072:
+            lined=self._text_by_line(text,s)
+            if lined is not None:return lined
             self._withheld(s,'oversize_text',text)
             return MARKER
         # A prompt may mix prose with standalone JSON lines. Whole-string json.loads()
@@ -551,7 +624,11 @@ class Guard:
                 rebuilt.append(body+ending)
             if changed:text="".join(rebuilt)
         low=text.lower()
-        if text.count('@')>256 or low.count('bearer')+low.count('basic')>256:return MARKER
+        if text.count('@')>256 or low.count('bearer')+low.count('basic')>256:
+            lined=self._text_by_line(text,s)
+            if lined is not None:return lined
+            self._withheld(s,'at_flood',text)
+            return MARKER
         if re.search(r'<HG:',text,re.I) and any(m[0] not in s.entries for m in TOKEN.finditer(text)):
             return MARKER
         if re.search(r'<HG:',TOKEN.sub('',text),re.I):return MARKER
@@ -560,6 +637,8 @@ class Guard:
         scan=TOKEN.sub(lambda m:' '*len(m[0]) if m[0] in s.entries else m[0],text)
         spans=self.spans(scan,s)
         if len(spans)>512:
+            lined=self._text_by_line(text,s)
+            if lined is not None:return lined
             self._withheld(s,'span_cap',text)
             return MARKER
         clean=[]
@@ -654,7 +733,7 @@ class Guard:
                     return self.remember(s,obj,effective)
             return self.text(obj,s)
         if isinstance(obj,dict):
-            if any(not isinstance(k,str) or self.spans(k,s) or _invisible_sensitive_name(k) for k in obj):
+            if any(not isinstance(k,str) or any(kind in {'SECRET','PII'} for _a,_b,kind,_r in self.spans(k,s)) or _invisible_sensitive_name(k) for k in obj):
                 return MARKER
             if obj.get('type') in {'image_url','input_image','image','audio','input_audio','file','input_file'}:
                 return {'type':'text','text':'[GUARD_WITHHELD_MEDIA: cover sensitive content locally]'}

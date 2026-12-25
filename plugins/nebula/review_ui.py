@@ -99,7 +99,7 @@ path:'file path',pii_label:'labelled field',field_name:'field name',field_key:'j
 auth_scheme:'bearer/basic',cookie_header:'cookie header',cli_user_password:'cli -u/-p',
 cli_flag:'cli flag value',connection_string:'connection string',token_shape:'token shape',
 telegram_token:'telegram token',discord_token:'discord token',pem_private_key:'private key',
-native_prefix:'host prefix',secret_blob:'secret blob',url_userinfo:'url userinfo',oversize_text:'oversize text'};
+native_prefix:'host prefix',secret_blob:'secret blob',url_userinfo:'url userinfo',oversize_text:'oversize text',at_flood:'too many @/bearer markers'};
 const el=id=>document.getElementById(id);
 const txt=s=>String(s==null?'':s).replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
 let cards=[],idx=0,busy=false,canUndo=false;
